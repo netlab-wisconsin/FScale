@@ -1,0 +1,936 @@
+/*
+ *    Copyright 2023 The ChampSim Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "dram_controller.h"
+
+#include <algorithm>
+#include <cfenv>
+#include <cmath>
+
+#include "champsim_constants.h"
+#include "deadlock.h"
+#include "instruction.h"
+#include "ooo_cpu.h" // ✅ extern 변수 포함된 헤더 추가
+#include "util/span.h"
+#include <fmt/core.h>
+
+///// SF implementation by_mj//////
+#include <tuple>                    // tuple 사용
+extern uint64_t global_sim_cycle;   // by_mj
+extern uint64_t global_num_retired; // by_mj
+// std::queue<std::tuple<uint64_t, uint64_t, uint64_t>> eviction_queue; // (addr, v_addr, cpu_mask)
+
+#define NUM_CPU_bitmask 8                                                   // CPU 수 정의
+#define TABLE_ENTRY_SIZE (NUM_CPU_bitmask + 58 + 2)                         // tag 58bit (64 - 6) 64byte per tag, state bit 2 bit
+#define TABLE_SIZE_MB_Per_GFD (7.2 * NUM_CPU_bitmask / (DRAM_CHANNELS - 1)) // 7.2 per core
+// #define TABLE_SIZE_MB_Per_GFD 0.001 // 채널당 14.4MB
+// #define TABLE_ENTRY_COUNT ((TABLE_SIZE_MB_Per_GFD * 1024 * 1024 * 8) / TABLE_ENTRY_SIZE) // 테이블 엔트리 수 계산
+#define TABLE_ENTRY_COUNT (static_cast<int>((TABLE_SIZE_MB_Per_GFD * 1024 * 1024 * 8) / TABLE_ENTRY_SIZE))
+// #define TABLE_ENTRY_COUNT 20
+#define DEBUG_PRINT_INTERVAL 100000 // ✅ 주기적으로 디버그 정보 출력할 간격
+
+///// SF implementation by_mj//////
+
+uint64_t cycles(double time, int io_freq)
+{
+  std::fesetround(FE_UPWARD);
+  auto result = std::lrint(time * io_freq);
+  return result < 0 ? 0 : static_cast<uint64_t>(result);
+}
+
+MEMORY_CONTROLLER::MEMORY_CONTROLLER(double freq_scale, int io_freq, double t_rp, double t_rcd, double t_cas, double turnaround,
+                                     std::vector<channel_type*>&& ul)
+    : champsim::operable(freq_scale), queues(std::move(ul)), tRP(cycles(t_rp / 1000, io_freq)), tRCD(cycles(t_rcd / 1000, io_freq)),
+      tCAS(cycles(t_cas / 1000, io_freq)), DRAM_DBUS_TURN_AROUND_TIME(cycles(turnaround / 1000, io_freq)),
+      DRAM_DBUS_RETURN_TIME(cycles(std::ceil(BLOCK_SIZE) / std::ceil(DRAM_CHANNEL_WIDTH), 1))
+{
+  // 채널별 테이블 초기화 (0번 채널 제외)
+  channel_tables.resize(DRAM_CHANNELS);
+}
+
+long MEMORY_CONTROLLER::operate()
+{
+  long progress{0};
+
+  initiate_requests();
+
+  for (auto& channel : channels) {
+    if (warmup) {
+      // static uint64_t warmup_read_count = 0;  // Read 요청 개수 카운트
+      // static uint64_t warmup_write_count = 0; // Write 요청 개수 카운트
+
+      for (auto& entry : channel.RQ) {
+        if (entry.has_value()) {
+
+          uint32_t channel_id = dram_get_channel(entry->address);
+          channels[channel_id].sim_stats.warmup_read_count +=1;
+
+          if (channel_id > 0) {
+            // fmt::print("dram_channel {}", DRAM_CHANNELS);
+            uint64_t tag = entry->address / 64;
+            uint64_t state = 0;
+            uint32_t request_cpu = entry->cpu; // 요청한 CPU 번호 저장
+
+            // CPU 마스크 비트 설정 (초기값 00000000)
+            uint64_t cpu_mask = 0;
+            cpu_mask |= (1ULL << request_cpu); // 현재 CPU 번호 반영
+
+            uint64_t entry = (tag << 10) | (state << 8) | cpu_mask;
+
+            auto& table = channel_tables[channel_id];
+            auto it = std::find_if(table.begin(), table.end(), [&](uint64_t e) { return (e >> 10) == tag; });
+
+            access_count[channel_id]++; // ✅ 해당 채널의 요청 수 증가
+
+            if (it != table.end()) {
+              // 기존 entry의 CPU 마스크 업데이트 (OR 연산)
+              *it |= cpu_mask;
+              // ✅ LRU 업데이트: 접근한 엔트리를 리스트 끝으로 이동
+              uint64_t accessed_entry = *it;
+              table.erase(it);                 // 기존 위치에서 제거
+              table.push_back(accessed_entry); // 리스트 끝으로 이동
+              // fmt::print("[TABLE_HIT] Channel: {} | Tag: {:#x} | Request CPU: {} | Updated CPU Mask: {:08b} | Capacity: {}/{}\n",
+              //            channel_id, tag, request_cpu, accessed_entry & 0xFF, table.size(), TABLE_ENTRY_COUNT);
+            } else {
+              // ✅ Miss 발생 → Miss Count 증가
+              miss_count[channel_id]++;
+
+              // LRU eviction if necessary
+              // if (table.size() >= TABLE_ENTRY_COUNT) {
+              //   uint64_t evicted_entry = table.front();
+              //   table.erase(table.begin());
+
+              //   // fmt::print("[TABLE_EVICT] Channel: {} | Evicted Tag: {:#x} | Request CPU: {} | CPU Mask: {:08b} | Capacity: {}/{}\n",
+              //   //  channel_id, tag, request_cpu, evicted_entry & 0xFF, table.size(), TABLE_ENTRY_COUNT);
+
+              //   // ✅ 통합 eviction_queue에 (addr, v_addr, cpu_mask) push
+              //   // eviction_queue.push(std::make_tuple(entry->address, entry->v_address, cpu_mask));
+              //   eviction_queue.push(EvictionMessage(entry->address, entry->v_address, cpu_mask));
+              //   // fmt::print("[EVICT_QUEUE_PUSH] Channel: {} | Evicted Addr: {:#x} | V_Addr: {:#x} | CPU Mask: {:08b} | Queue Size: {} | global_sim_cycle:
+              //   {},
+              //   // current_cycle {}\n",
+              //   //  channel_id, entry->address, entry->v_address, cpu_mask, eviction_queue.size(),
+              //   //  global_sim_cycle, current_cycle);
+              // }
+
+              table.push_back(entry);
+              // fmt::print("[TABLE_UPDATE] Channel: {} | Tag: {:#x} | State: {} | Request CPU: {} | CPU Mask: {:08b} | Capacity: {}/{}\n",
+              //  channel_id, tag, state, request_cpu, cpu_mask, table.size(), TABLE_ENTRY_COUNT);
+            }
+            // ✅ 일정 주기마다 채널별 상태 출력
+
+            // fmt::print("retired instructions: {} \n",global_num_retired);
+
+            static uint64_t last_debug_cycle = 0;
+
+            if (global_sim_cycle >= last_debug_cycle + DEBUG_PRINT_INTERVAL) {
+              last_debug_cycle = global_sim_cycle;
+
+              fmt::print("\n=====[WARMUP_Read] DEBUG: CHANNEL STATUS (Instructions: {}, Global_sim_Cycle {}, Current_cycle {}) =====\n",
+                         static_cast<unsigned long long>(global_num_retired), global_sim_cycle, current_cycle);
+
+              for (uint32_t i = 0; i < DRAM_CHANNELS; i++) {
+                uint64_t dbus_congested = channels[i].sim_stats.dbus_cycle_congested;
+                uint64_t rq_hit = channels[i].sim_stats.RQ_ROW_BUFFER_HIT;
+                uint64_t wq_hit = channels[i].sim_stats.WQ_ROW_BUFFER_HIT;
+                uint64_t rq_miss = channels[i].sim_stats.RQ_ROW_BUFFER_MISS;
+                uint64_t wq_miss = channels[i].sim_stats.WQ_ROW_BUFFER_MISS;
+                uint64_t warmup_read_count = channels[i].sim_stats.warmup_read_count;
+                uint64_t warmup_write_count = channels[i].sim_stats.warmup_write_count;
+
+                if (i == 0) {
+                  // Channel 0: Local Access 출력
+                  fmt::print("Channel {} | Local Access                            | Row Buffer: Read_count={} Write_count={} |\n", i, warmup_read_count,
+                    warmup_write_count);
+                } else {
+                  // Channel 1 이상: Miss Rate, Occupancy 등 기존 형식 출력
+                  double miss_rate = (access_count[i] > 0) ? (100.0 * miss_count[i] / access_count[i]) : 0.0;
+                  double occupancy_rate = (100.0 * channel_tables[i].size() / TABLE_ENTRY_COUNT);
+
+                  fmt::print("Channel {} | Acc_Miss Rate: {:.2f}% | Acc_Occupancy: {:.2f}% | Row Buffer: Read_count={} Write_count={} |\n", i,
+                             miss_rate, occupancy_rate, warmup_read_count, warmup_write_count);
+                }
+              }
+              fmt::print("=============================================\n");
+            }
+          }
+
+          response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
+          for (auto ret : entry.value().to_return)
+            ret->push_back(response);
+
+          ++progress;
+          entry.reset();
+        }
+      }
+
+      for (auto& entry : channel.WQ) {
+        if (entry.has_value()) {
+
+
+          uint32_t channel_id = dram_get_channel(entry->address);
+          channels[channel_id].sim_stats.warmup_write_count +=1;
+
+          if (channel_id > 0) {
+            // fmt::print("dram_channel {}", DRAM_CHANNELS);
+            uint64_t tag = entry->address / 64;
+            uint64_t state = 0;
+            uint32_t request_cpu = entry->cpu; // 요청한 CPU 번호 저장
+
+            // CPU 마스크 비트 설정 (초기값 00000000)
+            uint64_t cpu_mask = 0;
+            cpu_mask |= (1ULL << request_cpu); // 현재 CPU 번호 반영
+
+            uint64_t entry = (tag << 10) | (state << 8) | cpu_mask;
+
+            auto& table = channel_tables[channel_id];
+            auto it = std::find_if(table.begin(), table.end(), [&](uint64_t e) { return (e >> 10) == tag; });
+
+            access_count[channel_id]++; // ✅ 해당 채널의 요청 수 증가
+
+            if (it != table.end()) {
+              // 기존 entry의 CPU 마스크 업데이트 (OR 연산)
+              *it |= cpu_mask;
+              // ✅ LRU 업데이트: 접근한 엔트리를 리스트 끝으로 이동
+              uint64_t accessed_entry = *it;
+              table.erase(it);                 // 기존 위치에서 제거
+              table.push_back(accessed_entry); // 리스트 끝으로 이동
+              // fmt::print("[TABLE_HIT] Channel: {} | Tag: {:#x} | Request CPU: {} | Updated CPU Mask: {:08b} | Capacity: {}/{}\n",
+              //            channel_id, tag, request_cpu, accessed_entry & 0xFF, table.size(), TABLE_ENTRY_COUNT);
+            } else {
+              // ✅ Miss 발생 → Miss Count 증가
+              miss_count[channel_id]++;
+
+              // LRU eviction if necessary
+              // if (table.size() >= TABLE_ENTRY_COUNT) {
+              //   uint64_t evicted_entry = table.front();
+              //   table.erase(table.begin());
+
+              //   // fmt::print("[TABLE_EVICT] Channel: {} | Evicted Tag: {:#x} | Request CPU: {} | CPU Mask: {:08b} | Capacity: {}/{}\n",
+              //   //  channel_id, tag, request_cpu, evicted_entry & 0xFF, table.size(), TABLE_ENTRY_COUNT);
+
+              //   // ✅ 통합 eviction_queue에 (addr, v_addr, cpu_mask) push
+              //   // eviction_queue.push(std::make_tuple(entry->address, entry->v_address, cpu_mask));
+              //   eviction_queue.push(EvictionMessage(entry->address, entry->v_address, cpu_mask));
+              //   // fmt::print("[EVICT_QUEUE_PUSH] Channel: {} | Evicted Addr: {:#x} | V_Addr: {:#x} | CPU Mask: {:08b} | Queue Size: {} | global_sim_cycle:
+              //   {},
+              //   // current_cycle {}\n",
+              //   //  channel_id, entry->address, entry->v_address, cpu_mask, eviction_queue.size(),
+              //   //  global_sim_cycle, current_cycle);
+              // }
+
+              table.push_back(entry);
+              // fmt::print("[TABLE_UPDATE] Channel: {} | Tag: {:#x} | State: {} | Request CPU: {} | CPU Mask: {:08b} | Capacity: {}/{}\n",
+              //  channel_id, tag, state, request_cpu, cpu_mask, table.size(), TABLE_ENTRY_COUNT);
+            }
+            // ✅ 일정 주기마다 채널별 상태 출력
+
+            // fmt::print("retired instructions: {} \n",global_num_retired);
+
+            static uint64_t last_debug_cycle = 0;
+
+            if (global_sim_cycle >= last_debug_cycle + DEBUG_PRINT_INTERVAL) {
+              last_debug_cycle = global_sim_cycle;
+
+              fmt::print("\n=====[WARMUP_Write] DEBUG: CHANNEL STATUS (Instructions: {}, Global_sim_Cycle {}, Current_cycle {}) =====\n",
+                         static_cast<unsigned long long>(global_num_retired), global_sim_cycle, current_cycle);
+
+              for (uint32_t i = 0; i < DRAM_CHANNELS; i++) {
+                uint64_t dbus_congested = channels[i].sim_stats.dbus_cycle_congested;
+                uint64_t rq_hit = channels[i].sim_stats.RQ_ROW_BUFFER_HIT;
+                uint64_t wq_hit = channels[i].sim_stats.WQ_ROW_BUFFER_HIT;
+                uint64_t rq_miss = channels[i].sim_stats.RQ_ROW_BUFFER_MISS;
+                uint64_t wq_miss = channels[i].sim_stats.WQ_ROW_BUFFER_MISS;
+                uint64_t warmup_read_count = channels[i].sim_stats.warmup_read_count;
+                uint64_t warmup_write_count = channels[i].sim_stats.warmup_write_count;
+
+                if (i == 0) {
+                  // Channel 0: Local Access 출력
+                  fmt::print("Channel {} | Local Access                            | Row Buffer: Read_count={} Write_count={} |\n", i, warmup_read_count,
+                    warmup_write_count);
+                } else {
+                  // Channel 1 이상: Miss Rate, Occupancy 등 기존 형식 출력
+                  double miss_rate = (access_count[i] > 0) ? (100.0 * miss_count[i] / access_count[i]) : 0.0;
+                  double occupancy_rate = (100.0 * channel_tables[i].size() / TABLE_ENTRY_COUNT);
+
+                  fmt::print("Channel {} | Acc_Miss Rate: {:.2f}% | Acc_Occupancy: {:.2f}% | Row Buffer: Read_count={} Write_count={} |\n", i,
+                             miss_rate, occupancy_rate, warmup_read_count, warmup_write_count);
+                }
+              }
+              fmt::print("=============================================\n");
+            }
+          }
+
+
+          ++progress;
+        }
+        entry.reset();
+      }
+
+      static uint64_t last_debug_cycle = 0;
+
+      if (global_sim_cycle >= last_debug_cycle + DEBUG_PRINT_INTERVAL) {
+        last_debug_cycle = global_sim_cycle;
+
+        fmt::print("\n=====[WARMUP_Total] DEBUG: CHANNEL STATUS (Instructions: {}, Global_sim_Cycle {}, Current_cycle {}) =====\n",
+                   static_cast<unsigned long long>(global_num_retired), global_sim_cycle, current_cycle);
+
+        for (uint32_t i = 0; i < DRAM_CHANNELS; i++) {
+          uint64_t dbus_congested = channels[i].sim_stats.dbus_cycle_congested;
+          uint64_t rq_hit = channels[i].sim_stats.RQ_ROW_BUFFER_HIT;
+          uint64_t wq_hit = channels[i].sim_stats.WQ_ROW_BUFFER_HIT;
+          uint64_t rq_miss = channels[i].sim_stats.RQ_ROW_BUFFER_MISS;
+          uint64_t wq_miss = channels[i].sim_stats.WQ_ROW_BUFFER_MISS;
+          uint64_t warmup_read_count = channels[i].sim_stats.warmup_read_count;
+          uint64_t warmup_write_count = channels[i].sim_stats.warmup_write_count;
+
+          if (i == 0) {
+            // Channel 0: Local Access 출력
+            fmt::print("Channel {} | Local Access                            | Row Buffer: Read_count={} Write_count={} |\n", i, warmup_read_count,
+              warmup_write_count);
+          } else {
+            // Channel 1 이상: Miss Rate, Occupancy 등 기존 형식 출력
+            double miss_rate = (access_count[i] > 0) ? (100.0 * miss_count[i] / access_count[i]) : 0.0;
+            double occupancy_rate = (100.0 * channel_tables[i].size() / TABLE_ENTRY_COUNT);
+
+            fmt::print("Channel {} | Acc_Miss Rate: {:.2f}% | Acc_Occupancy: {:.2f}% | Row Buffer: Read_count={} Write_count={} |\n", i,
+                       miss_rate, occupancy_rate, warmup_read_count, warmup_write_count);
+          }
+        }
+        fmt::print("=============================================\n");
+      }
+
+    }
+
+    channel.check_collision();
+
+    // if (global_sim_cycle % 100 == 0) {
+    //   fmt::print("[CYCLE] Global Cycle: {} | Channel Status Updated\n", global_sim_cycle);
+    // }
+
+    //   if (channel.active_request != std::end(channel.bank_request)) {
+    //     fmt::print("[DEBUG] Active DRAM Request | Address: {:#x} | Bank: {} | Event Cycle: {} | Current Cycle: {}\n",
+    //         channel.active_request->pkt->value().address,
+    //         dram_get_bank(channel.active_request->pkt->value().address),
+    //         channel.active_request->event_cycle,
+    //         current_cycle
+    //     );
+    // }
+
+    // Finish request
+    if (channel.active_request != std::end(channel.bank_request) && channel.active_request->event_cycle <= current_cycle) {
+      response_type response{channel.active_request->pkt->value().address, channel.active_request->pkt->value().v_address,
+                             channel.active_request->pkt->value().data, channel.active_request->pkt->value().pf_metadata,
+                             channel.active_request->pkt->value().instr_depend_on_me};
+
+      // if (global_sim_cycle % 100 == 0) {
+      // fmt::print("[RESPONSE] Response Sent | PA: {:#x}, VA: {:#x}, Data: {:#x}, Cycle: {}\n", response.address, response.v_address, response.data,
+      //            channel.active_request->event_cycle);
+      // // }
+
+      for (auto ret : channel.active_request->pkt->value().to_return)
+        ret->push_back(response);
+
+      channel.active_request->valid = false;
+      channel.active_request->pkt->reset();
+      channel.active_request = std::end(channel.bank_request);
+      ++progress;
+    }
+    //   else {
+    //     if (channel.active_request == std::end(channel.bank_request)) {
+    //         fmt::print("[DEBUG] No active request in bank_request | Cycle: {}\n", current_cycle);
+
+    //         for (size_t i = 0; i < channel.bank_request.size(); i++) {
+    //           if (channel.bank_request[i].valid) {
+    //               fmt::print("[DEBUG] Valid Bank Entry Found | Bank Index: {} | Address: {:#x} | Event Cycle: {} | Current Cycle: {}\n",
+    //                          i, channel.bank_request[i].pkt->value().address, channel.bank_request[i].event_cycle, current_cycle);
+    //           }
+    //       }
+
+    //     }
+    //     else if (!channel.active_request->pkt->has_value()) {
+    //         fmt::print("[ERROR] active_request->pkt has no value! Cannot access response fields | Cycle: {}\n");
+    //     }
+    //     else {
+    //         response_type response{
+    //             channel.active_request->pkt->value().address,
+    //             channel.active_request->pkt->value().v_address,
+    //             channel.active_request->pkt->value().data,
+    //             channel.active_request->pkt->value().pf_metadata,
+    //             channel.active_request->pkt->value().instr_depend_on_me
+    //         };
+
+    //         fmt::print("[RESPONSE failed] Response Sent | PA: {:#x}, VA: {:#x}, Data: {:#x}, event_cycle: {}, current_cycle: {}\n",
+    //             response.address, response.v_address, response.data, channel.active_request->event_cycle, current_cycle);
+    //     }
+    // }
+
+    // Check queue occupancy
+    auto wq_occu = static_cast<std::size_t>(std::count_if(std::begin(channel.WQ), std::end(channel.WQ), [](const auto& x) { return x.has_value(); }));
+    auto rq_occu = static_cast<std::size_t>(std::count_if(std::begin(channel.RQ), std::end(channel.RQ), [](const auto& x) { return x.has_value(); }));
+
+    // Change modes if the queues are unbalanced
+    if ((!channel.write_mode && (wq_occu >= DRAM_WRITE_HIGH_WM || (rq_occu == 0 && wq_occu > 0)))
+        || (channel.write_mode && (wq_occu == 0 || (rq_occu > 0 && wq_occu < DRAM_WRITE_LOW_WM)))) {
+      // Reset scheduled requests
+      for (auto it = std::begin(channel.bank_request); it != std::end(channel.bank_request); ++it) {
+        // Leave active request on the data bus
+        if (it != channel.active_request && it->valid) {
+          // Leave rows charged
+          if (it->event_cycle < (current_cycle + tCAS))
+            it->open_row = UINT32_MAX;
+
+          // This bank is ready for another DRAM request
+          it->valid = false;
+          it->pkt->value().scheduled = false;
+          it->pkt->value().event_cycle = current_cycle;
+        }
+      }
+
+      // Add data bus turn-around time
+      if (channel.active_request != std::end(channel.bank_request))
+        channel.dbus_cycle_available = channel.active_request->event_cycle + DRAM_DBUS_TURN_AROUND_TIME; // After ongoing finish
+      else
+        channel.dbus_cycle_available = current_cycle + DRAM_DBUS_TURN_AROUND_TIME;
+
+      // Invert the mode
+      channel.write_mode = !channel.write_mode;
+    }
+
+    // Look for requests to put on the bus
+    auto iter_next_process = std::min_element(std::begin(channel.bank_request), std::end(channel.bank_request),
+                                              [](const auto& lhs, const auto& rhs) { return !rhs.valid || (lhs.valid && lhs.event_cycle < rhs.event_cycle); });
+    if (iter_next_process->valid && iter_next_process->event_cycle <= current_cycle) {
+      if (channel.active_request == std::end(channel.bank_request) && channel.dbus_cycle_available <= current_cycle) {
+        // Bus is available
+        // Put this request on the data bus
+        channel.active_request = iter_next_process;
+        channel.active_request->event_cycle = current_cycle + DRAM_DBUS_RETURN_TIME;
+
+        // ✅ 원래 설정된 original_event_cycle이 0이면, 최초 할당된 값으로 저장
+        if (channel.active_request->pkt->value().original_event_cycle == 0) {
+          channel.active_request->pkt->value().original_event_cycle = current_cycle + DRAM_DBUS_RETURN_TIME;
+        }
+
+        // double miss_rate_0 = (access_count[0] > 0) ? (100.0 * miss_count[0] / access_count[0]) : 0.0;
+        double miss_rate_1 = (access_count[1] > 0) ? (100.0 * miss_count[1] / access_count[1]) : 0.0;
+        double miss_rate_2 = (access_count[2] > 0) ? (100.0 * miss_count[2] / access_count[2]) : 0.0;
+        double miss_rate_3 = (access_count[3] > 0) ? (100.0 * miss_count[3] / access_count[3]) : 0.0;
+        double miss_rate_4 = (access_count[4] > 0) ? (100.0 * miss_count[4] / access_count[4]) : 0.0;
+
+        uint32_t channel_id = dram_get_channel(iter_next_process->pkt->value().address);
+        auto& table = channel_tables[channel_id];
+        double occupancy_rate_1 = (100.0 * channel_tables[1].size() / TABLE_ENTRY_COUNT);
+        double occupancy_rate_2 = (100.0 * channel_tables[2].size() / TABLE_ENTRY_COUNT);
+        double occupancy_rate_3 = (100.0 * channel_tables[3].size() / TABLE_ENTRY_COUNT);
+        double occupancy_rate_4 = (100.0 * channel_tables[4].size() / TABLE_ENTRY_COUNT);
+
+        // ✅ ACCESS DEBUGING by_mj
+        // fmt::print("[DRAM_ACCESS] Channel: {} p_addr: {:#x} v_addr: {:#x} cycle: {} CPU: {} type: {},\n miss_rate_1: {:.2f}, miss_rate_2: {:.2f},
+        // miss_rate_3: {:.2f}, miss_rate_4: {:.2f}\n occupancy_rate_1: {:.2f}, occupancy_rate_2: {:.2f}, occupancy_rate_3: {:.2f}, occupancy_rate_4: {:.2f},
+        // global_sim_cycle: {}\n",
+        //    dram_get_channel(iter_next_process->pkt->value().address),  // DRAM 채널 ID
+        //    iter_next_process->pkt->value().address,     // 물리 주소 (PA)
+        //    iter_next_process->pkt->value().virtual_address, // 가상 주소 (VA)
+        //    current_cycle,
+        //    iter_next_process->pkt->value().cpu,  // CPU ID
+        //    access_type_names.at(champsim::to_underlying(iter_next_process->pkt->value().type)),
+        //    miss_rate_1,
+        //    miss_rate_2,
+        //    miss_rate_3,
+        //    miss_rate_4,
+        //    occupancy_rate_1,
+        //    occupancy_rate_2,
+        //    occupancy_rate_3,
+        //    occupancy_rate_4,
+        //    global_sim_cycle
+        // );
+
+        //   // ✅ ACCESS DEBUGING by_mj
+        //   fmt::print("[DRAM_ACCESS] Channel: {} p_addr: {:#x} v_addr: {:#x} cycle: {} CPU: {} type: {}, global_sim_cycle: {}\n",
+        //     dram_get_channel(iter_next_process->pkt->value().address),  // DRAM 채널 ID
+        //     iter_next_process->pkt->value().address,     // 물리 주소 (PA)
+        //     iter_next_process->pkt->value().virtual_address, // 가상 주소 (VA)
+        //     current_cycle,
+        //     iter_next_process->pkt->value().cpu,  // CPU ID
+        //     access_type_names.at(champsim::to_underlying(iter_next_process->pkt->value().type)),
+        //     global_sim_cycle
+        //  );
+
+        // ✅ DRAM PROFILING by_mj
+        // fmt::print("[DRAM_LATENCY] p_addr: {:#x}, v_addr: {:#x}, CPU: {}, type: {} | cycle: {} -> {} ({} cycle penalty applied)\n",
+        // iter_next_process->pkt->value().address,   // 물리 주소 (PA)
+        // iter_next_process->pkt->value().virtual_address,  // 가상 주소 (VA)
+        // iter_next_process->pkt->value().cpu,  // CPU ID
+        // access_type_names.at(champsim::to_underlying(iter_next_process->pkt->value().type)), // 요청 타입 (LOAD, TRANSLATION 등)
+        // iter_next_process->pkt->value().original_event_cycle,  // 원래 event_cycle 값
+        // channel.active_request->event_cycle,  // 패널티 적용된 event_cycle 값
+        // 612  // 패널티 적용 값
+        // );
+
+        // table.erase(table.begin());
+        ///////////////////////////////////////Snoop Filter 구현 Start///////////////////////////////////////////
+
+        // ✅ 테이블 업데이트
+
+        // uint32_t channel_id = dram_get_channel(iter_next_process->pkt->value().address);
+        if (channel_id > 0) {
+          // fmt::print("dram_channel {}", DRAM_CHANNELS);
+          uint64_t tag = iter_next_process->pkt->value().address / 64;
+          uint64_t state = 0;
+          uint32_t request_cpu = iter_next_process->pkt->value().cpu; // 요청한 CPU 번호 저장
+
+          // CPU 마스크 비트 설정 (초기값 00000000)
+          uint64_t cpu_mask = 0;
+          cpu_mask |= (1ULL << request_cpu); // 현재 CPU 번호 반영
+
+          uint64_t entry = (tag << 10) | (state << 8) | cpu_mask;
+
+          auto& table = channel_tables[channel_id];
+          auto it = std::find_if(table.begin(), table.end(), [&](uint64_t e) { return (e >> 10) == tag; });
+
+          access_count[channel_id]++; // ✅ 해당 채널의 요청 수 증가
+
+          if (it != table.end()) {
+            // 기존 entry의 CPU 마스크 업데이트 (OR 연산)
+            *it |= cpu_mask;
+            // ✅ LRU 업데이트: 접근한 엔트리를 리스트 끝으로 이동
+            uint64_t accessed_entry = *it;
+            table.erase(it);                 // 기존 위치에서 제거
+            table.push_back(accessed_entry); // 리스트 끝으로 이동
+            // fmt::print("[TABLE_HIT] Channel: {} | Tag: {:#x} | Request CPU: {} | Updated CPU Mask: {:08b} | Capacity: {}/{}\n",
+            //            channel_id, tag, request_cpu, accessed_entry & 0xFF, table.size(), TABLE_ENTRY_COUNT);
+          } else {
+            // ✅ Miss 발생 → Miss Count 증가
+            miss_count[channel_id]++;
+
+            // LRU eviction if necessary
+            // if (table.size() >= TABLE_ENTRY_COUNT) {
+            //   uint64_t evicted_entry = table.front();
+            //   table.erase(table.begin());
+
+            //   // fmt::print("[TABLE_EVICT] Channel: {} | Evicted Tag: {:#x} | Request CPU: {} | CPU Mask: {:08b} | Capacity: {}/{}\n",
+            //   //  channel_id, tag, request_cpu, evicted_entry & 0xFF, table.size(), TABLE_ENTRY_COUNT);
+
+            //   // ✅ 통합 eviction_queue에 (addr, v_addr, cpu_mask) push
+            //   // eviction_queue.push(std::make_tuple(iter_next_process->pkt->value().address, iter_next_process->pkt->value().v_address, cpu_mask));
+            //   eviction_queue.push(EvictionMessage(iter_next_process->pkt->value().address, iter_next_process->pkt->value().v_address, cpu_mask));
+            //   // fmt::print("[EVICT_QUEUE_PUSH] Channel: {} | Evicted Addr: {:#x} | V_Addr: {:#x} | CPU Mask: {:08b} | Queue Size: {} | global_sim_cycle: {},
+            //   // current_cycle {}\n",
+            //   //  channel_id, iter_next_process->pkt->value().address, iter_next_process->pkt->value().v_address, cpu_mask, eviction_queue.size(),
+            //   //  global_sim_cycle, current_cycle);
+            // }
+
+            table.push_back(entry);
+            // fmt::print("[TABLE_UPDATE] Channel: {} | Tag: {:#x} | State: {} | Request CPU: {} | CPU Mask: {:08b} | Capacity: {}/{}\n",
+            //  channel_id, tag, state, request_cpu, cpu_mask, table.size(), TABLE_ENTRY_COUNT);
+          }
+          // ✅ 일정 주기마다 채널별 상태 출력
+
+          // fmt::print("retired instructions: {} \n",global_num_retired);
+
+          static uint64_t last_debug_cycle = 0;
+
+          if (global_sim_cycle >= last_debug_cycle + DEBUG_PRINT_INTERVAL) {
+            last_debug_cycle = global_sim_cycle;
+
+            fmt::print("\n===== [Main Phase, No Warmup] DEBUG: CHANNEL STATUS (Instructions: {}, Global_sim_Cycle {}, Current_cycle {}) =====\n",
+                       static_cast<unsigned long long>(global_num_retired), global_sim_cycle, current_cycle);
+
+            for (uint32_t i = 0; i < DRAM_CHANNELS; i++) {
+              uint64_t dbus_congested = channels[i].sim_stats.dbus_cycle_congested;
+              uint64_t rq_hit = channels[i].sim_stats.RQ_ROW_BUFFER_HIT;
+              uint64_t wq_hit = channels[i].sim_stats.WQ_ROW_BUFFER_HIT;
+              uint64_t rq_miss = channels[i].sim_stats.RQ_ROW_BUFFER_MISS;
+              uint64_t wq_miss = channels[i].sim_stats.WQ_ROW_BUFFER_MISS;
+
+              if (i == 0) {
+                // Channel 0: Local Access 출력
+                fmt::print("Channel {} | Local Access                            | Row Buffer: RQ_HIT={} WQ_HIT={} | RQ_MISS={} WQ_MISS={}\n", i, rq_hit,
+                           wq_hit, rq_miss, wq_miss);
+              } else {
+                // Channel 1 이상: Miss Rate, Occupancy 등 기존 형식 출력
+                double miss_rate = (access_count[i] > 0) ? (100.0 * miss_count[i] / access_count[i]) : 0.0;
+                double occupancy_rate = (100.0 * channel_tables[i].size() / TABLE_ENTRY_COUNT);
+
+                fmt::print("Channel {} | Acc_Miss Rate: {:.2f}% | Acc_Occupancy: {:.2f}% | Row Buffer: RQ_HIT={} WQ_HIT={} | RQ_MISS={} WQ_MISS={}\n", i,
+                           miss_rate, occupancy_rate, rq_hit, wq_hit, rq_miss, wq_miss);
+              }
+            }
+            fmt::print("=============================================\n");
+          }
+        }
+
+        if (iter_next_process->row_buffer_hit)
+          if (channel.write_mode)
+            ++channel.sim_stats.WQ_ROW_BUFFER_HIT;
+          else
+            ++channel.sim_stats.RQ_ROW_BUFFER_HIT;
+        else if (channel.write_mode)
+          ++channel.sim_stats.WQ_ROW_BUFFER_MISS;
+        else
+          ++channel.sim_stats.RQ_ROW_BUFFER_MISS;
+
+        ++progress;
+      } else {
+        // Bus is congested
+        if (channel.active_request != std::end(channel.bank_request))
+          channel.sim_stats.dbus_cycle_congested += (channel.active_request->event_cycle - current_cycle);
+        else
+          channel.sim_stats.dbus_cycle_congested += (channel.dbus_cycle_available - current_cycle);
+        ++channel.sim_stats.dbus_count_congested;
+      }
+    }
+
+    // Look for queued packets that have not been scheduled
+    auto next_schedule = [](const auto& lhs, const auto& rhs) {
+      return !(rhs.has_value() && !rhs.value().scheduled) || ((lhs.has_value() && !lhs.value().scheduled) && lhs.value().event_cycle < rhs.value().event_cycle);
+    };
+    DRAM_CHANNEL::queue_type::iterator iter_next_schedule;
+    if (channel.write_mode)
+      iter_next_schedule = std::min_element(std::begin(channel.WQ), std::end(channel.WQ), next_schedule);
+    else
+      iter_next_schedule = std::min_element(std::begin(channel.RQ), std::end(channel.RQ), next_schedule);
+
+    if (iter_next_schedule->has_value() && iter_next_schedule->value().event_cycle <= current_cycle) {
+
+      // fmt::print("[DEBUG] DRAM Request Scheduled | Address: {:#x} | event_cycle: {}, Cycle: {}\n",
+      // iter_next_schedule->value().address, iter_next_schedule->value().event_cycle, current_cycle);
+
+      auto op_rank = dram_get_rank(iter_next_schedule->value().address);
+      auto op_bank = dram_get_bank(iter_next_schedule->value().address);
+      auto op_row = dram_get_row(iter_next_schedule->value().address);
+
+      auto op_idx = op_rank * DRAM_BANKS + op_bank;
+
+      // fmt::print(
+      //     "[DEBUG] Scheduling DRAM Request | Address: {:#x} | Rank: {} | Bank: {} | Row: {} | Bank Index: {} | Valid: {}  | event_cycle: {}, Cycle: {}\n",
+      //     iter_next_schedule->value().address, op_rank, op_bank, op_row, op_idx, channel.bank_request[op_idx].valid, iter_next_schedule->value().event_cycle,
+      //     current_cycle);
+
+      if (!channel.bank_request[op_idx].valid) {
+        bool row_buffer_hit = (channel.bank_request[op_idx].open_row == op_row);
+
+        // fmt::print("[DEBUG] Assigning Request to Bank | PA: {:#x} | Rank: {} | Bank: {} | Row: {} | Bank Index: {} | Row Buffer Hit: {} | Event Cycle: {} | "
+        //            "Current Cycle: {}\n",
+        //            iter_next_schedule->value().address,                      // 요청된 물리 주소
+        //            op_rank,                                                  // DRAM Rank
+        //            op_bank,                                                  // DRAM Bank
+        //            op_row,                                                   // DRAM Row
+        //            op_idx,                                                   // Bank Index
+        //            row_buffer_hit,                                           // Row buffer hit 여부
+        //            current_cycle + tCAS + (row_buffer_hit ? 0 : tRP + tRCD), // 완료 예상 사이클
+        //            current_cycle                                             // 현재 시뮬레이션 사이클
+        // );
+
+        channel.bank_request[op_idx] = {true, row_buffer_hit, op_row, current_cycle + tCAS + (row_buffer_hit ? 0 : tRP + tRCD), iter_next_schedule};
+
+        iter_next_schedule->value().scheduled = true;
+        iter_next_schedule->value().event_cycle = std::numeric_limits<uint64_t>::max();
+
+        ++progress;
+      }
+    }
+    // else{
+    //   fmt::print("[WARNING] No DRAM request scheduled | Cycle: {} | iter_next_schedule Event Cycle: {}\n",
+    //     current_cycle, iter_next_schedule->value().event_cycle);
+    // }
+  }
+
+  return progress;
+}
+
+void MEMORY_CONTROLLER::initialize()
+{
+  long long int dram_size = DRAM_CHANNELS * DRAM_RANKS * DRAM_BANKS * DRAM_ROWS * DRAM_COLUMNS * BLOCK_SIZE / 1024 / 1024; // in MiB
+  fmt::print("Off-chip DRAM Size: ");
+  if (dram_size > 1024)
+    fmt::print("{} GiB", dram_size / 1024);
+  else
+    fmt::print("{} MiB", dram_size);
+  fmt::print(" Channels: {} Width: {}-bit Data Race: {} MT/s\n", DRAM_CHANNELS, 8 * DRAM_CHANNEL_WIDTH, DRAM_IO_FREQ);
+}
+
+void MEMORY_CONTROLLER::begin_phase()
+{
+  std::size_t chan_idx = 0;
+  for (auto& chan : channels) {
+    DRAM_CHANNEL::stats_type new_stats;
+    new_stats.name = "Channel " + std::to_string(chan_idx++);
+    chan.sim_stats = new_stats;
+  }
+
+  for (auto ul : queues) {
+    channel_type::stats_type ul_new_roi_stats, ul_new_sim_stats;
+    ul->roi_stats = ul_new_roi_stats;
+    ul->sim_stats = ul_new_sim_stats;
+  }
+}
+
+void MEMORY_CONTROLLER::end_phase(unsigned)
+{
+  for (auto& chan : channels) {
+    chan.roi_stats = chan.sim_stats;
+  }
+}
+
+void DRAM_CHANNEL::check_collision()
+{
+  for (auto wq_it = std::begin(WQ); wq_it != std::end(WQ); ++wq_it) {
+    if (wq_it->has_value() && !wq_it->value().forward_checked) {
+      auto checker = [addr = wq_it->value().address, offset = LOG2_BLOCK_SIZE](const auto& pkt) {
+        return pkt.has_value() && (pkt->address >> offset) == (addr >> offset);
+      };
+      if (auto found = std::find_if(std::begin(WQ), wq_it, checker); found != wq_it) { // Forward check
+        wq_it->reset();
+      } else if (found = std::find_if(std::next(wq_it), std::end(WQ), checker); found != std::end(WQ)) { // Backward check
+        wq_it->reset();
+      } else {
+        wq_it->value().forward_checked = true;
+      }
+    }
+  }
+
+  for (auto rq_it = std::begin(RQ); rq_it != std::end(RQ); ++rq_it) {
+    if (rq_it->has_value() && !rq_it->value().forward_checked) {
+      auto checker = [addr = rq_it->value().address, offset = LOG2_BLOCK_SIZE](const auto& pkt) {
+        return pkt.has_value() && (pkt->address >> offset) == (addr >> offset);
+      };
+      if (auto wq_it = std::find_if(std::begin(WQ), std::end(WQ), checker); wq_it != std::end(WQ)) {
+        response_type response{rq_it->value().address, rq_it->value().v_address, rq_it->value().data, rq_it->value().pf_metadata,
+                               rq_it->value().instr_depend_on_me};
+        response.data = wq_it->value().data;
+        for (auto ret : rq_it->value().to_return)
+          ret->push_back(response);
+
+        rq_it->reset();
+      } else if (auto found = std::find_if(std::begin(RQ), rq_it, checker); found != rq_it) {
+        auto instr_copy = std::move(found->value().instr_depend_on_me);
+        auto ret_copy = std::move(found->value().to_return);
+
+        std::set_union(std::begin(instr_copy), std::end(instr_copy), std::begin(rq_it->value().instr_depend_on_me), std::end(rq_it->value().instr_depend_on_me),
+                       std::back_inserter(found->value().instr_depend_on_me), ooo_model_instr::program_order);
+        std::set_union(std::begin(ret_copy), std::end(ret_copy), std::begin(rq_it->value().to_return), std::end(rq_it->value().to_return),
+                       std::back_inserter(found->value().to_return));
+
+        rq_it->reset();
+      } else if (found = std::find_if(std::next(rq_it), std::end(RQ), checker); found != std::end(RQ)) {
+        auto instr_copy = std::move(found->value().instr_depend_on_me);
+        auto ret_copy = std::move(found->value().to_return);
+
+        std::set_union(std::begin(instr_copy), std::end(instr_copy), std::begin(rq_it->value().instr_depend_on_me), std::end(rq_it->value().instr_depend_on_me),
+                       std::back_inserter(found->value().instr_depend_on_me), ooo_model_instr::program_order);
+        std::set_union(std::begin(ret_copy), std::end(ret_copy), std::begin(rq_it->value().to_return), std::end(rq_it->value().to_return),
+                       std::back_inserter(found->value().to_return));
+
+        rq_it->reset();
+      } else {
+        rq_it->value().forward_checked = true;
+      }
+    }
+  }
+}
+
+void MEMORY_CONTROLLER::initiate_requests()
+{
+  // Initiate read requests
+  for (auto ul : queues) {
+    for (auto q : {std::ref(ul->RQ), std::ref(ul->PQ)}) {
+      auto [begin, end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), [ul, this](const auto& pkt) { return this->add_rq(pkt, ul); });
+
+      // fmt::print("[DEBUG] `get_span_p()` called: queue size before: {}\n", q.get().size());
+
+      q.get().erase(begin, end);
+    }
+
+    // Initiate write requests
+    auto [wq_begin, wq_end] = champsim::get_span_p(std::cbegin(ul->WQ), std::cend(ul->WQ), [this](const auto& pkt) { return this->add_wq(pkt); });
+    // fmt::print("[DEBUG] Processing WQ | Queue size before: {} | Entries processed: {}\n",
+    // ul->WQ.size(), std::distance(wq_begin, wq_end));
+
+    ul->WQ.erase(wq_begin, wq_end);
+  }
+}
+
+DRAM_CHANNEL::request_type::request_type(typename champsim::channel::request_type req)
+    : pf_metadata(req.pf_metadata), address(req.address), v_address(req.address), data(req.data), instr_depend_on_me(req.instr_depend_on_me),
+      virtual_address(req.v_address), cpu(req.cpu), type(req.type)
+{
+  asid[0] = req.asid[0];
+  asid[1] = req.asid[1];
+}
+
+bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel* ul)
+{
+  if (packet.address == 0) {
+    fmt::print("[ERROR] `add_rq()` received packet with p_address_hook == 0x0! v_addr: {:#x}\n", packet.v_address);
+  }
+
+  auto& channel = channels[dram_get_channel(packet.address)];
+
+  if (auto rq_it = std::find_if_not(std::begin(channel.RQ), std::end(channel.RQ), [](const auto& pkt) { return pkt.has_value(); });
+      rq_it != std::end(channel.RQ)) {
+    *rq_it = DRAM_CHANNEL::request_type{packet};
+    rq_it->value().forward_checked = false;
+    rq_it->value().event_cycle = current_cycle;
+
+    if (packet.response_requested)
+      rq_it->value().to_return = {&ul->returned};
+
+    // fmt::print("[DEBUG] Trying to schedule DRAM request_add_rq | PA: {:#x}, Event Cycle: {}, Current Cycle: {}\n",
+    //   rq_it->value().address,
+    //   rq_it->value().event_cycle,
+    //   current_cycle);
+
+    return true;
+  }
+
+  return false;
+}
+
+bool MEMORY_CONTROLLER::add_wq(const request_type& packet)
+{
+  auto& channel = channels[dram_get_channel(packet.address)];
+  // auto& channel = channels[1];
+  // fmt::print("[@@@@@@@@@@@@\n");
+
+  // search for the empty index
+  if (auto wq_it = std::find_if_not(std::begin(channel.WQ), std::end(channel.WQ), [](const auto& pkt) { return pkt.has_value(); });
+      wq_it != std::end(channel.WQ)) {
+    *wq_it = DRAM_CHANNEL::request_type{packet};
+    wq_it->value().forward_checked = false;
+    wq_it->value().event_cycle = current_cycle;
+
+    // fmt::print("[DEBUG write] Trying to schedule DRAM request | PA: {:#x}, Event Cycle: {}, Current Cycle: {}\n", wq_it->value().address,
+    //  wq_it->value().event_cycle, current_cycle);
+    return true;
+  }
+
+  ++channel.sim_stats.WQ_FULL;
+  return false;
+}
+
+/*
+ * | row address | rank index | column address | bank index | channel | block
+ * offset |
+ */
+
+// uint32_t MEMORY_CONTROLLER::dram_get_channel(uint64_t address)
+// {
+
+//   // int shift = LOG2_BLOCK_SIZE; // 64 byte interleave
+//   int shift = 12; // 4KB interleave. CXL spec
+//   // int shift = 10; // 1KB interleave. CXL spec
+//   // // fmt::print("channel : {}, lg2(dram_channel) : {}, DRAM_CHANNEL: {}\n",(address >> shift) &
+//   // champsim::bitmask(champsim::lg2(DRAM_CHANNELS)),champsim::lg2(DRAM_CHANNELS), DRAM_CHANNELS );
+//   // //5로 설정해도 4개로 인식이 됨.
+//   return (address >> shift) & champsim::bitmask(champsim::lg2(DRAM_CHANNELS));
+//       // return (address >> shift) % DRAM_CHANNELS;  // ✅ MOD 연산을 사용하여 2의 거듭제곱이 아닌 경우도 지원
+
+//   // int shift = 12;
+//   // uint64_t shifted = (address >> shift);
+//   // int intlv = shifted & 0x3;
+//   // return intlv;
+// }
+
+uint32_t MEMORY_CONTROLLER::dram_get_channel(uint64_t address)
+{
+  // 설정값
+  constexpr uint64_t SEGMENT_SIZE = 64ULL * (1ULL << 30); // 64GB (오버플로우 방지)
+  constexpr int FAST_DEPTH = 256;                         // FAST 엔트리 개수
+  constexpr int GRANULARITY = 4 * (1 << 10);              // 4KB
+  constexpr int INTLV = 2;                                // 4-way interleaving (1:0) → log2(4) = 2
+
+  // Y, X 계산
+  constexpr int Y = static_cast<int>(std::log2(SEGMENT_SIZE));
+  constexpr int X = Y + static_cast<int>(std::log2(FAST_DEPTH)) - 1;
+
+  // FAST 인덱스 계산 (HPA[43:36])
+  uint32_t IX1 = (address >> Y) & ((1 << (X - Y + 1)) - 1);
+
+  // Interleaving Mask 설정
+  uint32_t intlv_mask = (1 << INTLV) - 1;
+
+  // Interleaving Way 계산
+  uint32_t way = (address >> (8 + static_cast<int>(std::log2(GRANULARITY)))) & intlv_mask;
+
+  int temp_interleave = (IX1 + way) % 5;
+
+  // 결과 출력
+  // fmt::print("FAST Address Bits: HPA[{}:{}], FAST Entry Index (IX1): {}, Interleaving Way: {}, temp_interleave: {} \n", X, Y, IX1, way , temp_interleave);
+
+  return temp_interleave; // 필요에 따라 return 값 변경 가능
+}
+
+uint32_t MEMORY_CONTROLLER::dram_get_bank(uint64_t address)
+{
+  int shift = champsim::lg2(DRAM_CHANNELS) + LOG2_BLOCK_SIZE;
+  return (address >> shift) & champsim::bitmask(champsim::lg2(DRAM_BANKS));
+}
+
+uint32_t MEMORY_CONTROLLER::dram_get_column(uint64_t address)
+{
+  int shift = champsim::lg2(DRAM_BANKS) + champsim::lg2(DRAM_CHANNELS) + LOG2_BLOCK_SIZE;
+  return (address >> shift) & champsim::bitmask(champsim::lg2(DRAM_COLUMNS));
+}
+
+uint32_t MEMORY_CONTROLLER::dram_get_rank(uint64_t address)
+{
+  int shift = champsim::lg2(DRAM_BANKS) + champsim::lg2(DRAM_COLUMNS) + champsim::lg2(DRAM_CHANNELS) + LOG2_BLOCK_SIZE;
+  return (address >> shift) & champsim::bitmask(champsim::lg2(DRAM_RANKS));
+}
+
+uint32_t MEMORY_CONTROLLER::dram_get_row(uint64_t address)
+{
+  int shift = champsim::lg2(DRAM_RANKS) + champsim::lg2(DRAM_BANKS) + champsim::lg2(DRAM_COLUMNS) + champsim::lg2(DRAM_CHANNELS) + LOG2_BLOCK_SIZE;
+  return (address >> shift) & champsim::bitmask(champsim::lg2(DRAM_ROWS));
+}
+
+std::size_t MEMORY_CONTROLLER::size() const { return DRAM_CHANNELS * DRAM_RANKS * DRAM_BANKS * DRAM_ROWS * DRAM_COLUMNS * BLOCK_SIZE; }
+
+// LCOV_EXCL_START Exclude the following function from LCOV
+void MEMORY_CONTROLLER::print_deadlock()
+{
+  int j = 0;
+  for (auto& chan : channels) {
+    fmt::print("DRAM Channel {} is deadlock!\n", j++);
+    chan.print_deadlock();
+  }
+}
+
+// void DRAM_CHANNEL::print_deadlock()
+// {
+//   std::string_view q_writer{"instr_id: {} address: {:#x} v_addr: {:#x} type: {} translated: {}"};
+//   auto q_entry_pack = [](const auto& entry) {
+//     return std::tuple{entry->address, entry->v_address};
+//   };
+
+//   champsim::range_print_deadlock(RQ, "RQ", q_writer, q_entry_pack);
+//   champsim::range_print_deadlock(WQ, "WQ", q_writer, q_entry_pack);
+// }
+
+void DRAM_CHANNEL::print_deadlock()
+{
+  std::string_view q_writer{"address: {:#x} v_addr: {:#x} "};
+  auto q_entry_pack = [](const auto& entry) {
+    return std::tuple{entry->address, entry->v_address};
+  };
+
+  champsim::range_print_deadlock(RQ, "RQ", q_writer, q_entry_pack);
+  champsim::range_print_deadlock(WQ, "WQ", q_writer, q_entry_pack);
+}
+
+// LCOV_EXCL_STOP

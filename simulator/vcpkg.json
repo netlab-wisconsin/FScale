@@ -1,0 +1,25 @@
+{
+  "name": "champsim",
+  "version-string": "1.0",
+  "dependencies": [
+    "cli11",
+    "nlohmann-json",
+    "fmt",
+    "bzip2",
+    "liblzma",
+    "zlib",
+    "catch2"
+  ],
+  "builtin-baseline": "8eb57355a4ffb410a2e94c07b4dca2dffbee8e50",
+  "overrides": [
+    {
+      "name": "fmt",
+      "version": "10.1.0"
+    },
+    {
+      "name": "liblzma",
+      "version": "5.4.3",
+      "port-version": 1
+    }
+  ]
+}
