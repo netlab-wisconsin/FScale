@@ -19,10 +19,10 @@ Start the application and pass its PID to the capture helper. If the application
 ./my_application &
 APP_PID=$!
 
-python3 tracing/capture.py "$APP_PID" my-app.trace.xz --instructions 20000
+python3 tracing/capture.py "$APP_PID" my-app.trace.xz --instructions 2000000000
 ```
 
-Pin records thread 0 by default. Use `--thread` for another Pin thread ID, `--skip` to skip instructions on that thread after attaching, and `--snapshot-interval` to change the default one-second sampling interval. The tracer stops recording at the instruction limit, and Pin stays loaded until the application exits. Run a new application instance to capture again. For hosts that restrict attaching, see the [Intel Pin user guide](https://software.intel.com/sites/landingpage/pintool/docs/98869/Pin/doc/html/index.html#RESTRICTIONS).
+Pin records thread 0 by default. Use `--thread` for another Pin thread ID, `--skip` to skip instructions on that thread after attaching, and `--snapshot-interval` to change the default one-second sampling interval. For long captures, `--timeout` sets the wait time in seconds. The tracer stops recording at the instruction limit, and Pin stays loaded until the application exits. Run a new application instance to capture again. For hosts that restrict attaching, see the [Intel Pin user guide](https://software.intel.com/sites/landingpage/pintool/docs/98869/Pin/doc/html/index.html#RESTRICTIONS).
 
 ### Virtual-to-physical address mapping
 
@@ -85,11 +85,11 @@ python3 build.py --profile directory-scaling --mode FScale_with_EB_RED_SC --core
   --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
 ```
 
-Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state. This example uses a 200-million-instruction limit.
+Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state.
 
 ```bash
 "$CHAMPSIM" "$TRACE_DIR/core-0.trace.xz" "$TRACE_DIR/core-1.trace.xz" \
-  "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 200000000
+  "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 50000
 ```
 
 The scalability analysis uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
@@ -104,7 +104,7 @@ TRACE="$PWD/examples/bfs-g29.trace.xz"
 "$CHAMPSIM" "$TRACE" "$TRACE" "$TRACE" "$TRACE" -w 0 -i 50000
 ```
 
-The smoke test uses a 50,000-instruction limit and prints region-of-interest statistics. The 20,000-instruction BFS example cycles during this test. In instruction mode, `Reached end of trace` marks a trace restart. For a longer run, pass your own traces and use `-i 200000000`. To avoid repeating a trace, capture more instructions than the combined warmup and simulation limits.
+The smoke test uses a 50,000-instruction limit and prints region-of-interest statistics. The 20,000-instruction BFS example cycles during this test. In instruction mode, `Reached end of trace` marks a trace restart. To avoid repeating a trace, capture more instructions than the combined warmup and simulation limits.
 
 ## Licenses
 
