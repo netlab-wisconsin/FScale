@@ -31,10 +31,7 @@ champsim::channel::channel(std::size_t rq_size, std::size_t pq_size, std::size_t
 template <typename Iter, typename F>
 bool do_collision_for(Iter begin, Iter end, champsim::channel::request_type& packet, unsigned shamt, F&& func)
 {
-  // We make sure that both merge packet address have been translated. If
-  // not this can happen: package with address virtual and physical X
-  // (not translated) is inserted, package with physical address
-  // (already translated) X.
+  // Match only requests with the same translation state so a virtual address cannot alias a physical address.
   if (auto found = std::find_if(begin, end, [addr = packet.address, shamt](const auto& x) { return (x.address >> shamt) == (addr >> shamt); });
       found != end && packet.is_translated == found->is_translated) {
     func(packet, *found);
@@ -68,30 +65,16 @@ bool do_collision_for_return(Iter begin, Iter end, champsim::channel::request_ty
 
 void champsim::channel::check_collision()
 {
-  // static int debug_counter_temp = 0;
-  // debug_counter_temp += 1;
 
   auto write_shamt = match_offset_bits ? 0 : OFFSET_BITS;
   auto read_shamt = OFFSET_BITS;
-
-  // if (debug_counter_temp % 10000 == 0) {
-  //   fmt::print("[DEBUG] temp \n");
-  // }
-
-
 
   // Check WQ for duplicates, merging if they are found
   for (auto wq_it = std::find_if(std::begin(WQ), std::end(WQ), std::not_fn(&request_type::forward_checked)); 
        wq_it != std::end(WQ);) 
   {
-    // if (debug_counter_temp % 10000 == 0) {
-    //   fmt::print("[DEBUG] Checking WQ merge - Address: {:#x}, PA Hook: {:#x}\n", wq_it->address, wq_it->p_address_hook);
-    // }
 
     if (do_collision_for_merge(std::begin(WQ), wq_it, *wq_it, write_shamt)) {
-      // if (debug_counter_temp % 10000 == 0) {
-      //   fmt::print("[DEBUG] Merging WQ Entry - Address: {:#x}, PA Hook: {:#x}\n", wq_it->address, wq_it->p_address_hook);
-      // }
       sim_stats.WQ_MERGED++;
       wq_it = WQ.erase(wq_it);
     } else {
@@ -104,20 +87,11 @@ void champsim::channel::check_collision()
   for (auto rq_it = std::find_if(std::begin(RQ), std::end(RQ), std::not_fn(&request_type::forward_checked)); 
        rq_it != std::end(RQ);) 
   {
-    // if (debug_counter_temp % 10000 == 0) {
-    //   fmt::print("[DEBUG] Checking RQ return - Address: {:#x}, PA Hook: {:#x}\n", rq_it->address, rq_it->p_address_hook);
-    // }
 
     if (do_collision_for_return(std::begin(WQ), std::end(WQ), *rq_it, write_shamt, returned)) {
-      // if (debug_counter_temp % 10000 == 0) {
-      //   fmt::print("[DEBUG] Returning RQ from WQ - Address: {:#x}, PA Hook: {:#x}\n", rq_it->address, rq_it->p_address_hook);
-      // }
       sim_stats.WQ_FORWARD++;
       rq_it = RQ.erase(rq_it);
     } else if (do_collision_for_merge(std::begin(RQ), rq_it, *rq_it, read_shamt)) {
-      // if (debug_counter_temp % 10000 == 0) {
-      //   fmt::print("[DEBUG] Merging RQ Entry - Address: {:#x}, PA Hook: {:#x}\n", rq_it->address, rq_it->p_address_hook);
-      // }
       sim_stats.RQ_MERGED++;
       rq_it = RQ.erase(rq_it);
     } else {
@@ -130,20 +104,11 @@ void champsim::channel::check_collision()
   for (auto pq_it = std::find_if(std::begin(PQ), std::end(PQ), std::not_fn(&request_type::forward_checked)); 
        pq_it != std::end(PQ);) 
   {
-    // if (debug_counter_temp % 10000 == 0) {
-    //   fmt::print("[DEBUG] Checking PQ return - Address: {:#x}, PA Hook: {:#x}\n", pq_it->address, pq_it->p_address_hook);
-    // }
 
     if (do_collision_for_return(std::begin(WQ), std::end(WQ), *pq_it, write_shamt, returned)) {
-      // if (debug_counter_temp % 10000 == 0) {
-      //   fmt::print("[DEBUG] Returning PQ from WQ - Address: {:#x}, PA Hook: {:#x}\n", pq_it->address, pq_it->p_address_hook);
-      // }
       sim_stats.WQ_FORWARD++;
       pq_it = PQ.erase(pq_it);
     } else if (do_collision_for_merge(std::begin(PQ), pq_it, *pq_it, read_shamt)) {
-      // if (debug_counter_temp % 10000 == 0) {
-      //   fmt::print("[DEBUG] Merging PQ Entry - Address: {:#x}, PA Hook: {:#x}\n", pq_it->address, pq_it->p_address_hook);
-      // }
       sim_stats.PQ_MERGED++;
       pq_it = PQ.erase(pq_it);
     } else {
@@ -153,63 +118,6 @@ void champsim::channel::check_collision()
   }
 }
 
-
-
-
-
-
-
-// void champsim::channel::check_collision()
-// {
-//   // static int debug_counter_temp =0 ;      
-//   //       debug_counter_temp +=1;     
-//   //       if(debug_counter_temp % 10000 == 0){
-
-//   //         fmt::print("HELLO WTO THE WORLD ! \n");
-//   //       }
-//   auto write_shamt = match_offset_bits ? 0 : OFFSET_BITS;
-//   auto read_shamt = OFFSET_BITS;
-
-//   // Check WQ for duplicates, merging if they are found
-//   for (auto wq_it = std::find_if(std::begin(WQ), std::end(WQ), std::not_fn(&request_type::forward_checked)); wq_it != std::end(WQ);) {
-//     if (do_collision_for_merge(std::begin(WQ), wq_it, *wq_it, write_shamt)) {
-//       sim_stats.WQ_MERGED++;
-//       wq_it = WQ.erase(wq_it);
-//     } else {
-//       wq_it->forward_checked = true;
-//       ++wq_it;
-//     }
-//   }
-
-//   // Check RQ for forwarding from WQ (return if found), then for duplicates (merge if found)
-//   for (auto rq_it = std::find_if(std::begin(RQ), std::end(RQ), std::not_fn(&request_type::forward_checked)); rq_it != std::end(RQ);) {
-//     if (do_collision_for_return(std::begin(WQ), std::end(WQ), *rq_it, write_shamt, returned)) {
-//       sim_stats.WQ_FORWARD++;
-//       rq_it = RQ.erase(rq_it);
-//     } else if (do_collision_for_merge(std::begin(RQ), rq_it, *rq_it, read_shamt)) {
-//       sim_stats.RQ_MERGED++;
-//       rq_it = RQ.erase(rq_it);
-//     } else {
-//       rq_it->forward_checked = true;
-//       ++rq_it;
-//     }
-//   }
-
-//   // Check PQ for forwarding from WQ (return if found), then for duplicates (merge if found)
-//   for (auto pq_it = std::find_if(std::begin(PQ), std::end(PQ), std::not_fn(&request_type::forward_checked)); pq_it != std::end(PQ);) {
-//     if (do_collision_for_return(std::begin(WQ), std::end(WQ), *pq_it, write_shamt, returned)) {
-//       sim_stats.WQ_FORWARD++;
-//       pq_it = PQ.erase(pq_it);
-//     } else if (do_collision_for_merge(std::begin(PQ), pq_it, *pq_it, read_shamt)) {
-//       sim_stats.PQ_MERGED++;
-//       pq_it = PQ.erase(pq_it);
-//     } else {
-//       pq_it->forward_checked = true;
-//       ++pq_it;
-//     }
-//   }
-// }
-
 template <typename R>
 bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typename R::value_type& packet)
 {
@@ -218,8 +126,6 @@ bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typ
   if(packet.address == 0){
     fmt::print("packet v_address: {:#x}, address: {} \n", packet.v_address, packet.address);
   }
-  // assert(packet.address != 0);
-
 
   // check occupancy
   if (std::size(queue) >= queue_size) {
@@ -228,9 +134,6 @@ bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typ
       fmt::print("[channel] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} FULL\n", __func__, packet.instr_id, packet.address, packet.v_address,
           access_type_names.at(champsim::to_underlying(packet.type)));
     }
-    
-    // fmt::print("[channel_queue_full] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} FULL\n", __func__, packet.instr_id, packet.address, packet.v_address,
-      // access_type_names.at(champsim::to_underlying(packet.type)));
 
     return false; // cannot handle this request
   }
@@ -239,9 +142,6 @@ bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typ
     fmt::print("[channel] {} instr_id: {} address: {:#x} v_address: {:#x} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
         access_type_names.at(champsim::to_underlying(packet.type)));
   }
-
-  // fmt::print("[channel] {} instr_id: {} address: {:#x} v_address: {:#x} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
-  //   access_type_names.at(champsim::to_underlying(packet.type)));
 
   // Insert the packet ahead of the translation misses
   auto fwd_pkt = packet;

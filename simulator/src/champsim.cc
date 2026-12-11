@@ -30,17 +30,14 @@
 #include "stats_printer.h"
 #include "tracereader.h"
 #include "vmem.h"
-// #include "phase_info.h"
-// #include "tracereader.h"
 #include <fmt/chrono.h>
 #include <fmt/core.h>
-// 카운터 초기화
-int cycle_counter = 0; // test
+int cycle_counter = 0;
 
-uint64_t global_sim_cycle = 0; // by_mj
-uint64_t switch_access_count = 0; // ✅ Switch access count 전역 변수 (by_mj)
-uint64_t total_dram_access = 0; // ✅ Total DRAM access count 전역 변수 (by_mj)
-uint64_t global_remote_penalty_count = 0; // by_mj
+uint64_t global_sim_cycle = 0;
+uint64_t switch_access_count = 0;
+uint64_t total_dram_access = 0;
+uint64_t global_remote_penalty_count = 0;
 
 bool runtime_time_mode_enabled = false;
 #if defined(FSCALE_DIRECTORY_EVALUATION)
@@ -66,7 +63,7 @@ phase_stats do_phase(phase_info phase, environment& env, std::vector<tracereader
   auto [phase_name, is_warmup, length, trace_index, trace_names] = phase;
   auto operables = env.operable_view();
 
-  std::vector<uint64_t> warmup_instr_count(NUM_CPUS, 0); // ✅ warmup 시점 기록용
+  std::vector<uint64_t> warmup_instr_count(NUM_CPUS, 0); // Track retired instructions at the end of warmup.
 
   // Initialize phase
   for (champsim::operable& op : operables) {
@@ -90,9 +87,7 @@ phase_stats do_phase(phase_info phase, environment& env, std::vector<tracereader
     fmt::print("[ZERO_WARMUP_BYPASS] -w 0 requested; entering the measured phase immediately.\n");
   }
 #endif
-  // logical_and -> logical_or 하나라도 끝나면 다 끝나게끔, 근데 or은 뭔가 에러가 있는지 아예 실험이 안 돌아감
-  // while (!std::accumulate(std::begin(phase_complete), std::end(phase_complete), true, std::logical_and{})) {
-  // 하나라도 treu면 simulation 종료
+  // Stop the phase when the first core completes it.
   while (std::find(std::begin(phase_complete), std::end(phase_complete), true) == std::end(phase_complete)) {
 #if defined(FSCALE_DIRECTORY_EVALUATION)
 #else
@@ -131,7 +126,7 @@ if (is_warmup) {
   auto elapsed_warmup = elapsed_time().count();
   if (elapsed_warmup >= TIME_LIMIT_SECONDS_WARMUP) {
     for (O3_CPU& cpu : env.cpu_view()) {
-      warmup_instr_count[cpu.cpu] = cpu.sim_instr(); // 기록해둠
+      warmup_instr_count[cpu.cpu] = cpu.sim_instr();
 
       for (champsim::operable& op : operables)
         op.end_phase(cpu.cpu);
@@ -197,7 +192,7 @@ if (is_warmup) {
 }
 
 
-    cycle_counter++; // test
+    cycle_counter++;
     auto next_phase_complete = phase_complete;
 
     #ifdef MINUS_W_OPTION_INSTRUCTION_LIMIT_ENABLE_WARMUP
@@ -211,12 +206,10 @@ if (is_warmup) {
     #endif
 
     #ifdef TIME_LIMIT_ENABLE
-    // 시간 제한을 체크하고 24시간을 초과하면 시뮬레이션 종료
     auto elapsed = elapsed_time().count();
     if (elapsed >= TIME_LIMIT_SECONDS) {  // 24 hours
         fmt::print("[TIME LIMIT EXIT] Simulation exceeded {} seconds. Terminating simulation.\n",TIME_LIMIT_SECONDS);
 
-        // 모든 operable에 대해 end_phase 호출하여 통계 수집
         for (O3_CPU& cpu : env.cpu_view()) {
             for (champsim::operable& op : operables)
                 op.end_phase(cpu.cpu);
@@ -227,7 +220,6 @@ if (is_warmup) {
                       elapsed_time());
         }
 
-        // phase 완료 표시
         std::fill(phase_complete.begin(), phase_complete.end(), true);
         std::fill(next_phase_complete.begin(), next_phase_complete.end(), true);
     }
@@ -237,16 +229,12 @@ if (is_warmup) {
     long progress{0};
     for (champsim::operable& op : operables) {
       progress += op._operate();
-      // fmt::print("[Cycle: {}] Operating: {} progress: {} counter: {}\n", op.current_cycle, typeid(op).name(),progress,cycle_counter);
-      //  fmt::print("Cycle: {} - Progress: {} - Cycle Counter: {}\n", cycle_counter, progress, cycle_counter);
     }
 
-    // ***** 추가된 부분 시작 *****
-    // CPU의 현재 사이클을 전역 변수에 업데이트
+    // Publish the simulated cycle for the memory controller and the switch.
     for (O3_CPU& cpu : env.cpu_view()) {
-      global_sim_cycle = cpu.sim_cycle(); // 전역 변수를 현재 CPU 사이클로 업데이트
+      global_sim_cycle = cpu.sim_cycle();
     }
-    // ***** 추가된 부분 끝 *****
 
     if (progress == 0) {
       ++stalled_cycle;
@@ -259,11 +247,9 @@ if (is_warmup) {
       if (stalled_cycle >= DEADLOCK_CYCLE) {
         std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
 
-        // 통계 수집
         phase_stats stats;
         stats.name = phase_name;
 
-        // CPU 통계 수집 및 출력
         for (O3_CPU& cpu : env.cpu_view()) {
           double instructions = static_cast<double>(cpu.sim_instr());
           double cycles = static_cast<double>(cpu.sim_cycle());
@@ -272,24 +258,20 @@ if (is_warmup) {
           fmt::print("[DEADLOCK] CPU {} statistics - instructions: {:.0f} cycles: {:.0f} IPC: {:.4f}\n", cpu.cpu, instructions, cycles, ipc);
         }
 
-        // CPU 통계 수집
         auto cpus = env.cpu_view();
         std::transform(std::begin(cpus), std::end(cpus), std::back_inserter(stats.sim_cpu_stats), [](const O3_CPU& cpu) { return cpu.sim_stats; });
         std::transform(std::begin(cpus), std::end(cpus), std::back_inserter(stats.roi_cpu_stats), [](const O3_CPU& cpu) { return cpu.roi_stats; });
 
-        // Cache 통계 수집
         auto caches = env.cache_view();
         std::transform(std::begin(caches), std::end(caches), std::back_inserter(stats.sim_cache_stats), [](const CACHE& cache) { return cache.sim_stats; });
         std::transform(std::begin(caches), std::end(caches), std::back_inserter(stats.roi_cache_stats), [](const CACHE& cache) { return cache.roi_stats; });
 
-        // DRAM 통계 수집
         auto dram = env.dram_view();
         std::transform(std::begin(dram.channels), std::end(dram.channels), std::back_inserter(stats.sim_dram_stats),
                        [](const DRAM_CHANNEL& chan) { return chan.sim_stats; });
         std::transform(std::begin(dram.channels), std::end(dram.channels), std::back_inserter(stats.roi_dram_stats),
                        [](const DRAM_CHANNEL& chan) { return chan.roi_stats; });
 
-        // 통계 출력
         champsim::plain_printer{std::cout}.print(stats);
         abort();
       }
@@ -301,52 +283,15 @@ if (is_warmup) {
     for (O3_CPU& cpu : env.cpu_view()) {
       auto& trace = traces.at(trace_index.at(cpu.cpu));
 
-      // Debug print: CPU와 trace 상태
-      // fmt::print("[DEBUG] CPU {} - Trace Index: {}, Input Queue: {}/{}\n", cpu.cpu, trace_index.at(cpu.cpu), std::size(cpu.input_queue), cpu.IN_QUEUE_SIZE);
-
       for (auto pkt_count = cpu.IN_QUEUE_SIZE - static_cast<long>(std::size(cpu.input_queue)); !trace.eof() && pkt_count > 0; --pkt_count) {
         cpu.input_queue.push_back(trace());
       }
       auto packet = trace();
 
-      // 메모리 주소 관련 정보
-      // 모든 trace 정보 출력 (packet 내 멤버들을 출력)
-      //   // 전체 trace packet 정보 출력 instruction.h
-      // fmt::print("[DEBUG] Full Trace Packet Information:\n");
-      // fmt::print("  Instr ID            : {}\n", packet.instr_id);
-      // fmt::print("  IP                  : {:#x}\n", packet.ip);
-      // fmt::print("  Event Cycle         : {}\n", packet.event_cycle);
-      // fmt::print("  Is Branch           : {}\n", packet.is_branch);
-      // fmt::print("  Branch Taken        : {}\n", packet.branch_taken);
-      // fmt::print("  Branch Prediction   : {}\n", packet.branch_prediction);
-      // fmt::print("  Branch Mispredicted : {}\n", packet.branch_mispredicted);
-      // fmt::print("  ASID                : [{}, {}]\n", packet.asid[0], packet.asid[1]);
-      // fmt::print("  Branch Type         : {}\n", packet.branch_type);
-      // fmt::print("  Branch Target       : {:#x}\n", packet.branch_target);
-      // fmt::print("  DIB Checked         : {}\n", packet.dib_checked);
-      // fmt::print("  Fetched             : {}\n", packet.fetched);
-      // fmt::print("  Decoded             : {}\n", packet.decoded);
-      // fmt::print("  Scheduled           : {}\n", packet.scheduled);
-      // fmt::print("  Executed            : {}\n", packet.executed);
-      // fmt::print("  Completed Mem Ops   : {}\n", packet.completed_mem_ops);
-      // fmt::print("  Num Reg Dependent   : {}\n", packet.num_reg_dependent);
-      // fmt::print("[DEBUG] Trace Read - Instr ID: {}, IP: {:#x},  PA_hook: {:#x}\n",
-      //   packet.instr_id, packet.ip, packet.p_address_hook);
-
       if (!packet.source_memory.empty()) {
-        // fmt::print("[DEBUG_minjae] Source memory addresses: ");
-        // for (const auto& addr : packet.source_memory) {
-        //   fmt::print("{:#x} ", addr); // 16진수 주소 출력
-        // }
-        // fmt::print("\n");
       }
 
       if (!packet.destination_memory.empty()) {
-        // fmt::print("[DEBUG_minjae] Destination memory addresses: ");
-        // for (const auto& addr : packet.destination_memory) {
-        //   fmt::print("{:#x} ", addr); // 16진수 주소 출력
-        // }
-        // fmt::print("\n");
       }
 
       // If any trace reaches EOF, terminate all phases
@@ -355,27 +300,19 @@ if (is_warmup) {
     }
 
     // Check for phase finish
-    // 이게 warmup instruction이 지났을떄 끝내는 코드임.
-    // for (O3_CPU& cpu : env.cpu_view()) {
-    //   // Phase complete
-    //   next_phase_complete[cpu.cpu] = next_phase_complete[cpu.cpu] || (cpu.sim_instr() >= (length));
-    // }
-
-    // Check for phase finish
     for (O3_CPU& cpu : env.cpu_view()) {
       if (!is_warmup) {
         uint64_t post_warmup_instr = cpu.sim_instr() - warmup_instr_count[cpu.cpu];
         next_phase_complete[cpu.cpu] = next_phase_complete[cpu.cpu] || (post_warmup_instr >= length);
       }
     }
-    ///
 
     for (O3_CPU& cpu : env.cpu_view()) {
       if (next_phase_complete[cpu.cpu] != phase_complete[cpu.cpu]) {
         for (champsim::operable& op : operables)
           op.end_phase(cpu.cpu);
 
-        // 오버플로우 방지를 위해 double로 변환하여 계산
+        // Convert to double before computing IPC.
         double instructions = static_cast<double>(cpu.sim_instr());
         double cycles = static_cast<double>(cpu.sim_cycle());
         double ipc = (cycles > 0) ? instructions / cycles : 0.0;
@@ -389,7 +326,7 @@ if (is_warmup) {
   }
 
   for (O3_CPU& cpu : env.cpu_view()) {
-    // 오버플로우 방지를 위해 double로 변환하여 계산
+    // Convert to double before computing IPC.
     double instructions = static_cast<double>(cpu.sim_instr());
     double cycles = static_cast<double>(cpu.sim_cycle());
     double ipc = (cycles > 0) ? instructions / cycles : 0.0;
@@ -455,8 +392,7 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
 
   std::vector<phase_stats> results;
   for (auto phase : phases) {
-    // fmt::print("@@@@@Starting phase: {}\n", phase.name);  // phase 이름 출력
-    auto stats = do_phase(phase, env, traces); // phase는 Warmup과 simulation 둘로 구성됨.
+    auto stats = do_phase(phase, env, traces);
     if (!phase.is_warmup)
       results.push_back(stats);
     if (runtime_time_mode_force_stop) {

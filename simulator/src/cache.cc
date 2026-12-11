@@ -22,7 +22,7 @@
 #include <functional> // std::hash
 #include <iomanip>
 #include <numeric>
-#include <tuple> // std::tuple 사용
+#include <tuple>
 
 #include "champsim.h"
 #include "champsim_constants.h"
@@ -37,7 +37,7 @@
 std::queue<EvictionMessage> cache_miss_eviction_queue;
 
 #if defined(NOISY_WITH_PENALTY) || defined(NOISY_WITH_FULL_PREDICTION)
-// ========== [NOISY_WITH_PENALTY] Per-LLC Eviction Queues ==========
+// NOISY_WITH_PENALTY: Per-LLC Eviction Queues
 std::array<std::deque<NoisyEvictionEntry>, (NUM_CPUS + 1) / 2> noisy_eviction_queues;
 uint64_t global_queue_full_stall_count = 0;            // Queue full stall count
 uint64_t global_noisy_dir_erase = 0;                   // Directory erase count
@@ -50,7 +50,7 @@ uint64_t global_queue_full_one_shot_fallback_count = 0; // Queue still full afte
 #endif
 
 #if ENABLE_NOISY_WRITE_QUEUE
-// ========== [NOISY_WRITE_QUEUE] Per-LLC Dirty Eviction Queues ==========
+// NOISY_WRITE_QUEUE: Per-LLC Dirty Eviction Queues
 std::array<std::deque<NoisyEvictionEntry>, (NUM_CPUS + 1) / 2> noisy_write_queues;
 uint64_t global_write_queue_full_stall_count = 0;     // Write queue full stall count
 uint64_t global_clean_eviction_count = 0;             // Clean eviction count
@@ -59,7 +59,7 @@ uint64_t global_borrowed_write_queue_count = 0;       // Clean entries borrowed 
 uint64_t global_both_queues_full_stall_count = 0;     // Both clean and write queues full stall count
 #endif
 
-// ========== [NOISY_WITH_FULL_PREDICTION] Statistics ==========
+// NOISY_WITH_FULL_PREDICTION: Statistics
 uint64_t global_full_prediction_one_shared = 0;          // Case 1: cpu_mask == 1 (last CPU)
 uint64_t global_full_prediction_insertion = 0;           // Case 2: Successfully added to queue
 uint64_t global_prediction_cpu_shared_more_than_two = 0; // Case 3: cpu_mask != 1 (multiple CPUs)
@@ -69,12 +69,10 @@ uint64_t global_queue_replacement_count = 0;             // Queue entries replac
 uint64_t global_total_penalty_assigned = 0;              // Total penalty assignments
 uint64_t global_virtual_mshr_allowed_count = 0;          // Virtual MSHR allowed miss count
 #endif
-// ============================================================
-// ================================================================
 #endif
 
 #ifdef MSHR_PRESSURE_DEBUG
-// ========== [MSHR_PRESSURE_DEBUG] Global MSHR Full Counters ==========
+// MSHR_PRESSURE_DEBUG: Global MSHR Full Counters
 // LLC counters
 uint64_t global_mshr_full_count_LLC_0 = 0;
 uint64_t global_mshr_full_count_LLC_1 = 0;
@@ -101,12 +99,8 @@ uint64_t global_mshr_full_count_L1I_2 = 0;
 uint64_t global_mshr_full_count_L1I_3 = 0;
 uint64_t global_mshr_full_count_L1I_4 = 0;
 uint64_t global_mshr_full_count_L1I_5 = 0;
-// ======================================================================
 #endif
 
-// extern std::queue<EvictionMessage> cache_miss_eviction_queue; // eviction 메시지를 담을 큐
-
-// ✅ std::hash<std::tuple<uint8_t, uint64_t>> 특수화
 namespace std
 {
 template <>
@@ -120,19 +114,15 @@ struct hash<std::tuple<uint8_t, uint64_t>> {
 };
 } // namespace std
 
-// 맵 선언
 std::unordered_map<std::tuple<uint8_t, uint64_t>, uint64_t> vpage_to_ppage_map_cache;
 
-extern uint64_t global_sim_cycle; // by_mj
+extern uint64_t global_sim_cycle;
 
 CACHE::tag_lookup_type::tag_lookup_type(request_type req, bool local_pref, bool skip)
     : address(req.address), v_address(req.v_address), p_address_hook(req.p_address_hook), data(req.data), ip(req.ip), instr_id(req.instr_id),
       pf_metadata(req.pf_metadata), cpu(req.cpu), type(req.type), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated),
       instr_depend_on_me(req.instr_depend_on_me)
 {
-  // fmt::print("[DEBUG] tag_lookup_type constructor - instr_id: {} | v_addr: {:#x} | addr: {:#x} | p_address_hook: {:#x} | type: {}\n",
-  // instr_id, v_address, address, req.p_address_hook,
-  // access_type_names.at(champsim::to_underlying(type)));
 }
 
 CACHE::mshr_type::mshr_type(tag_lookup_type req, uint64_t cycle)
@@ -140,9 +130,6 @@ CACHE::mshr_type::mshr_type(tag_lookup_type req, uint64_t cycle)
       pf_metadata(req.pf_metadata), cpu(req.cpu), type(req.type), prefetch_from_this(req.prefetch_from_this), cycle_enqueued(cycle),
       instr_depend_on_me(req.instr_depend_on_me), to_return(req.to_return)
 {
-  // fmt::print("[DEBUG] mshr_type constructor - instr_id: {} | v_addr: {:#x} | addr: {:#x} | p_address_hook: {:#x} | type: {}\n",
-  // instr_id, v_address, address, req.p_address_hook,
-  // access_type_names.at(champsim::to_underlying(type)));
 }
 
 CACHE::mshr_type CACHE::mshr_type::merge(mshr_type predecessor, mshr_type successor)
@@ -160,15 +147,10 @@ CACHE::mshr_type CACHE::mshr_type::merge(mshr_type predecessor, mshr_type succes
   retval.to_return = merged_return;
   retval.data = predecessor.data;
 
-  // if (predecessor.event_cycle < std::numeric_limits<uint64_t>::max()) {
-  //   retval.event_cycle = predecessor.event_cycle;
-  // }
-
   retval.event_cycle = std::min(predecessor.event_cycle, successor.event_cycle);
 #if defined(FSCALE_DIRECTORY_EVALUATION)
   retval.noisy_queue_full_penalty_paid = predecessor.noisy_queue_full_penalty_paid || successor.noisy_queue_full_penalty_paid;
 #endif
-  // retval.to_finish = std::max(1UL, predecessor.to_finish + successor.to_finish - 1);
 
   if constexpr (champsim::debug_print) {
     if (successor.type == access_type::PREFETCH) {
@@ -194,75 +176,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
 {
   cpu = fill_mshr.cpu;
 
-  // cache_parallel_NOISY_mshr_penalty_Qsize
-  //   #ifdef NOISY_WITH_PENALTY
-  //   // ========== [NOISY_WITH_PENALTY] Process Eviction Queue Every Cycle ==========
-  //   if (NAME.find("LLC") != std::string::npos && !warmup) {
-  //     extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
-
-  //     // Determine which LLC this is (e.g., LLC_0 → 0, LLC_1 → 1, LLC_2 → 2)
-  //     int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
-  //     auto& my_queue = noisy_eviction_queues[llc_index];
-
-  //     // Process only the front entry (oldest) - FIFO queue for removal
-  //     if (!my_queue.empty()) {
-  //       auto& front = my_queue.front();
-  //       uint64_t elapsed = global_sim_cycle - front.cycle_sent;
-
-  //       // Check if ready to remove from queue (full round-trip done)
-  //       if (elapsed >= ROUND_TRIP_PENALTY) {
-  //         // fmt::print("[QUEUE_REMOVE] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} QueueSize:{}/{} - Removed\n",
-  //         //            llc_index, front.tag, front.channel_id, global_sim_cycle, elapsed,
-  //         //            my_queue.size(), NOISY_EVICTION_QUEUE_SIZE);
-  //         my_queue.pop_front();
-  //       }
-  //     }
-
-  //     // ========== [PARALLEL DIRECTORY ERASE] Process all entries at half round-trip ==========
-  //     // Check all entries in queue and erase directory if elapsed >= 324 cycles
-  //     for (auto& entry : my_queue) {
-  //       if (!entry.dir_erased) {
-  //         uint64_t elapsed = global_sim_cycle - entry.cycle_sent;
-  //         uint64_t target_cycle = ROUND_TRIP_PENALTY / 2;
-
-  //         // Allow ±50 cycle tolerance around target (274~374 cycles for 324 target)
-  //         if (elapsed >= (target_cycle - 50) && elapsed <= (target_cycle + 50)) {
-  //           auto& dir_table = global_directory_table[entry.channel_id];
-  //           auto dir_it = std::find_if(dir_table.begin(), dir_table.end(),
-  //             [tag = entry.cacheline / 64](const DirectoryEntry& e) { return e.tag() == tag; });
-
-  //           if (dir_it != dir_table.end()) {
-  //             // Clear the CPU bit for this eviction
-  //             dir_it->clear_cpu_bit(entry.cpu_mask);
-
-  //             // Only erase if all CPUs cleared (cpu_mask == 0)
-  //             if (dir_it->cpu_mask() == 0) {
-  //               dir_table.erase(dir_it);
-  //               entry.dir_erased = true;
-  //               global_noisy_dir_erase++;  // Increment directory erase counter
-  //               // fmt::print("[DIR_ERASE] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} QueueSize:{}/{} - Erased\n",
-  //               //            llc_index, entry.tag, entry.channel_id, global_sim_cycle, elapsed,
-  //               //            my_queue.size(), NOISY_EVICTION_QUEUE_SIZE);
-  //             } else {
-  //               // CPUs still using, mark as processed but don't erase
-  //               entry.dir_erased = true;
-  //               // fmt::print("[DIR_SKIP] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} Remaining:{:08b} - Skipped\n",
-  //               //            llc_index, entry.tag, entry.channel_id, global_sim_cycle, elapsed, dir_it->cpu_mask());
-  //             }
-  //           } else {
-  //             // Directory entry not found (already deleted or never existed)
-  //             entry.dir_erased = true;
-  //             // fmt::print("[DIR_MISS] LLC_{} Tag:{:#x} Ch:{} Cycle:{} - Not found\n",
-  //             //            llc_index, entry.tag, entry.channel_id, global_sim_cycle);
-  //           }
-  //         }
-  //       }
-  //     }
-  //   }
-  //   // ================================================================
-  // #endif
-
-  // find victim
   auto [set_begin, set_end] = get_set_span(fill_mshr.address);
   auto way = std::find_if_not(set_begin, set_end, [](auto x) { return x.valid; });
   if (way == set_end)
@@ -270,11 +183,7 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
                                                 fill_mshr.address, champsim::to_underlying(fill_mshr.type)));
   assert(set_begin <= way);
   assert(way <= set_end);
-  const auto way_idx = static_cast<std::size_t>(std::distance(set_begin, way)); // cast protected by earlier assertion
-
-  // fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} set: {} way: {} type: {} prefetch_metadata: {} cycle_enqueued: {} cycle: {}\n", NAME,
-  //  __func__, fill_mshr.instr_id, fill_mshr.address, fill_mshr.v_address, get_set_index(fill_mshr.address), way_idx,
-  //  access_type_names.at(champsim::to_underlying(fill_mshr.type)), fill_mshr.pf_metadata, fill_mshr.cycle_enqueued, current_cycle);
+  const auto way_idx = static_cast<std::size_t>(std::distance(set_begin, way));
 
   if constexpr (champsim::debug_print) {
     fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} set: {} way: {} type: {} prefetch_metadata: {} cycle_enqueued: {} cycle: {}\n", NAME,
@@ -286,11 +195,10 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
   auto metadata_thru = fill_mshr.pf_metadata;
   auto pkt_address = (virtual_prefetch ? fill_mshr.v_address : fill_mshr.address) & ~champsim::bitmask(match_offset_bits ? 0 : OFFSET_BITS);
   if (way != set_end) {
-    // Eviction when cache miss 이거 잘 고려해봐야된다!
     if (way->valid) {
 
 #ifdef NOISY_WITHOUT_PENALTY
-      // ========== [NOISY_WITHOUT_PENALTY] Direct Directory Deletion ==========
+      // NOISY_WITHOUT_PENALTY: Direct Directory Deletion
       if (NAME.find("LLC") != std::string::npos && !way->dirty && !warmup) {
         extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
@@ -308,37 +216,27 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
           if (it->cpu_mask() == 0) {
             // All CPUs cleared - Direct deletion
             it->set_valid(false);
-            // extern uint64_t TABLE_ENTRY_COUNT;
             double occupancy_rate = (100.0 * dir_table.size() / TABLE_ENTRY_COUNT);
             dir_table.erase(it);
-            // fmt::print("[DIRECT_DELETE] Tag:{:#x} CPU:{} Ch:{} Cycle:{} Occupancy:{:.2f}% - Entry deleted\n",
-            //            tag, fill_mshr.cpu, channel_id, global_sim_cycle, occupancy_rate);
           } else {
-            // Some CPUs still using
-            // fmt::print("[BIT_CLEAR] Tag:{:#x} CPU:{} Ch:{} Cycle:{} Remaining:{:08b}\n",
-            //            tag, fill_mshr.cpu, channel_id, current_cycle, it->cpu_mask());
           }
         } else {
-          // Directory miss
-          // fmt::print("[DIR_MISS] Tag:{:#x} CPU:{} Ch:{} Cycle:{}\n",
-          //            tag, fill_mshr.cpu, channel_id, current_cycle);
         }
       }
-      // ================================================================
 #endif
 
 #ifdef NOISY_WITH_PENALTY
-      // ========== [NOISY_WITH_PENALTY] Queue-based Directory Deletion ==========
-      // warmup이 아닐떄 noisy eviction with penalty (clean or dirty based on ENABLE_NOISY_WRITE_QUEUE)
+      // NOISY_WITH_PENALTY: Queue-based Directory Deletion
+      // Queue clean LLC evictions after warmup.
       // Original: clean eviction only
       if (NAME.find("LLC") != std::string::npos && !way->dirty && !warmup) {
         extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
-        // Determine which LLC this is (e.g., LLC_0 → 0, LLC_1 → 1, LLC_2 → 2)
+        // Extract the LLC index from its instance name.
         int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
         auto& my_queue = noisy_eviction_queues[llc_index];
 
-        // ========== [QUEUE CLEANUP] Remove old entries from queue ==========
+        // QUEUE CLEANUP: Remove old entries from queue
         // Check front entry and remove if round-trip penalty elapsed
         if (!my_queue.empty()) {
           auto& front = my_queue.front();
@@ -346,12 +244,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
 
         //   // Check if ready to remove from queue (full round-trip done)
           if (elapsed >= ROUND_TRIP_PENALTY) {
-            // static int queue_cleanup_debug = 0;
-            // if (queue_cleanup_debug < 10) {
-            //   fmt::print("[QUEUE_CLEANUP] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} QueueSize:{} - Removed\n",
-            //              llc_index, front.tag, front.channel_id, global_sim_cycle, elapsed, my_queue.size());
-            //   queue_cleanup_debug++;
-            // }
             my_queue.pop_front();
           }
         }
@@ -371,42 +263,19 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
 #endif
         if (has_directory_entry) {
           // Clear CPU bit first
-          // it->clear_cpu_bit(cpu_mask);
 
           // NOISY_mshr. erase dir entry whether queue size is full or not
-          // it->clear_cpu_bit(cpu_mask);
 
-          // if (it->cpu_mask() == 0) {
-          //   // All CPUs cleared - Direct deletion
-          //   it->set_valid(false);
-          //   // extern uint64_t TABLE_ENTRY_COUNT;
-          //   // double occupancy_rate = (100.0 * dir_table.size() / TABLE_ENTRY_COUNT);
-          //   dir_table.erase(it);
-          //   // fmt::print("[DIRECT_DELETE] Tag:{:#x} CPU:{} Ch:{} Cycle:{} Occupancy:{:.2f}% - Entry deleted\n",
-          //   //            tag, fill_mshr.cpu, channel_id, global_sim_cycle, occupancy_rate);
-          // }
+          // Use LLC MSHR pressure to decide whether to apply the eviction penalty.
 
-          // ✅ ADAPTIVE NOISY: Check LLC MSHR occupancy first
-          // bool llc_mshr_has_room = (MSHR.size() < MSHR_SIZE * NOISY_MSHR_FULL_PERCENT);
-          // bool llc_mshr_has_room = (MSHR.size() < MSHR_SIZE * 1.1);
-
-          // // Debug: Print MSHR occupancy check
-          // static int mshr_check_debug = 0;
-          // if (mshr_check_debug < 20) {
-          //   mshr_check_debug++;
-          //   fmt::print("[MSHR_CHECK] LLC_{} Tag:{:#x} Cycle:{} MSHR:{}/{} ({:.1f}%) HasRoom:{} QueueSize:{}\n",
-          //              llc_index, tag, global_sim_cycle, MSHR.size(), MSHR_SIZE, 
-          //              (100.0 * MSHR.size() / MSHR_SIZE), llc_mshr_has_room, my_queue.size());
-          // }
-          
 #ifdef COALESCING_PROFILING
-          // ========== [EVICTION_PROFILING] Spatial Locality Analysis ==========
+          // EVICTION_PROFILING: Spatial Locality Analysis
           static std::array<uint64_t, 27> gran_reuse = {0};
           static uint64_t total = 0;
           static uint64_t last_debug_cycle = 0;
           total++;
           
-          // Base address 계산 (앞 부분이 같은지 체크)
+          // Compare the request and candidate addresses at each granularity.
           uint64_t curr_64B = addr >> 6;      // Cacheline number
           uint64_t curr_256B = addr >> 8;     // 256B block number
           uint64_t curr_1KB = addr >> 10;     // 1KB block number
@@ -436,7 +305,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
           uint64_t curr_1EB = addr >> 60;     // 1EB region number
           uint64_t curr_4EB = addr >> 62;     // 4EB region number
 
-          // 각 granularity별로 한 번만 체크
           std::array<bool, 27> hit = {false};
           
           for (const auto& entry : my_queue) {
@@ -469,7 +337,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
               uint64_t e_1EB = entry.cacheline >> 60;
               uint64_t e_4EB = entry.cacheline >> 62;
               
-              // 같은 region에 속하는지 체크 (base가 같은지)
               if (!hit[0] && e_64B == curr_64B && entry.cacheline != addr) hit[0] = true;
               if (!hit[1] && e_256B == curr_256B && entry.cacheline != addr) hit[1] = true;
               if (!hit[2] && e_1KB == curr_1KB && entry.cacheline != addr) hit[2] = true;
@@ -499,7 +366,7 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
               if (!hit[26] && e_1EB == curr_1EB && entry.cacheline != addr) hit[26] = true;
           }
 
-          // 카운트 업데이트 (각 granularity당 최대 1번)
+          // Count at most one region match at each granularity.
           for (int g = 0; g < 27; g++) {
               if (hit[g]) gran_reuse[g]++;
           }
@@ -515,11 +382,10 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
               }
           }
 
-          // 주기적 출력 (DEBUG_PRINT_INTERVAL 기반)
           if (global_sim_cycle >= last_debug_cycle + DEBUG_PRINT_INTERVAL) {
               last_debug_cycle = global_sim_cycle;
               
-              // LLC 자체의 WQ occupancy profiling (upper_levels[0])
+              // Sample the LLC write queue occupancy.
               std::size_t llc_wq_occ = 0;
               std::size_t llc_wq_max = 0;
               if (!upper_levels.empty() && upper_levels[0]) {
@@ -565,22 +431,10 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
                          global_clean_eviction_count + global_dirty_eviction_count);
 #endif
               
-              // Granularity hits (commented out)
-              // fmt::print("Same region hits:\n");
-              // const char* names[] = {"64B", "256B", "1KB", "4KB", "64KB", "256KB", "1MB", "2MB", 
-              //                        "16MB", "64MB", "256MB", "1GB", "4GB", "16GB", "64GB", "256GB", 
-              //                        "1TB", "4TB", "16TB", "64TB", "256TB", "1PB", "4PB", "16PB",
-              //                        "64PB", "256PB", "1EB", "4EB"};
-              // for (int g = 0; g < 27; g++) {
-              //     fmt::print("  {}: {} hits ({:.2f}%)\n", 
-              //                names[g], gran_reuse[g], 100.0 * gran_reuse[g] / total);
-              // }
               fmt::print("\n");
           }
-          // ================================================================
 #endif
 
-          // if (llc_mshr_has_room){
           // Queue full: Only apply penalty if LLC has room (adaptive NOISY)
           if (my_queue.size() >= NOISY_EVICTION_QUEUE_SIZE) {
 #if defined(FSCALE_DIRECTORY_EVALUATION)
@@ -597,7 +451,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
               my_write_queue.emplace_back(addr, channel_id, cpu_mask, global_sim_cycle, true); // is_borrowed_clean=true
               global_clean_eviction_count++;
               global_borrowed_write_queue_count++;  // Count borrowed entries
-              // fmt::print("[CLEAN_BORROWED] LLC_{} Tag:{:#x} → write_queue (borrowed) size:{}/{}\n",
               //            llc_index, addr/64, my_write_queue.size(), NOISY_WRITE_QUEUE_SIZE);
             } else {
 #if defined(FSCALE_DIRECTORY_EVALUATION)
@@ -662,36 +515,16 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
 #endif
           }
 
-          // conservative_NOISY_mshr. erase dir entry when queue size is available.
-          //            llc_index, tag, fill_mshr.cpu, channel_id, global_sim_cycle,
-          //            my_queue.size(), NOISY_EVICTION_QUEUE_SIZE, it->cpu_mask());
         } else {
-          // Directory miss - still insert to queue to maintain FIFO ordering
-          // if (my_queue.size() >= NOISY_EVICTION_QUEUE_SIZE) {
-          //   global_queue_full_stall_count++;
-          //   return false;
-          // }
-          // my_queue.emplace_back(tag, channel_id, cpu_mask, global_sim_cycle);
-          // fmt::print("[DIR_MISS_INSERT] LLC_{} Tag:{:#x} CPU:{} Ch:{} Cycle:{} QueueSize:{}\n",
-          //            llc_index, tag, fill_mshr.cpu, channel_id, global_sim_cycle, my_queue.size());
         }
       }
 #endif
 
 #if (defined(NOISY_WITH_PENALTY) || defined(NOISY_WITH_FULL_PREDICTION)) && ENABLE_NOISY_WRITE_QUEUE
-      // ========== [NOISY_WRITE_QUEUE] Dirty Eviction Handling ==========
+      // NOISY_WRITE_QUEUE: Dirty Eviction Handling
       if (NAME.find("LLC") != std::string::npos && way->dirty && !warmup) {
         int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
         auto& my_write_queue = noisy_write_queues[llc_index];
-
-          // // ========== [QUEUE CLEANUP] Remove old entries from write queue ==========
-    // if (!my_write_queue.empty()) {
-    //   auto& front = my_write_queue.front();
-    //   uint64_t elapsed = global_sim_cycle - front.cycle_sent;
-    //   if (elapsed >= ROUND_TRIP_PENALTY) {
-    //     my_write_queue.pop_front();
-    //   }
-    // }
 
         // Cleanup old entries
         if (!my_write_queue.empty()) {
@@ -710,7 +543,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
         if (my_write_queue.size() >= NOISY_WRITE_QUEUE_SIZE) {
           global_write_queue_full_stall_count++;
           // const_cast<mshr_type&>(fill_mshr).event_cycle = current_cycle + ROUND_TRIP_PENALTY;
-          // return false; // Stall dirty eviction
         }
         else{
 
@@ -722,15 +554,14 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
         
       }
 #endif
-      // ================================================================
 
 #ifdef NOISY_WITH_FULL_PREDICTION
-      // ========== [NOISY_WITH_PENALTY] Queue-based Directory Deletion ==========
-      // warmup이 아닐떄 noisy clean eviction with penalty
+      // NOISY_WITH_PENALTY: Queue-based Directory Deletion
+      // Queue clean evictions after warmup.
       if (NAME.find("LLC") != std::string::npos && !way->dirty && !warmup) {
         extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
-        // Determine which LLC this is (e.g., LLC_0 → 0, LLC_1 → 1, LLC_2 → 2)
+        // Determine which LLC this is (e.g., LLC_0 -> 0, LLC_1 -> 1, LLC_2 -> 2)
         int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
         auto& my_queue = noisy_eviction_queues[llc_index];
 
@@ -745,26 +576,10 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
         if (it != dir_table.end()) {
           // Case 1: Last CPU holding this block
           if (it->cpu_mask() == 1) {
-            // global_last_cpu_eviction++;  // Increment case 1 counter
             global_full_prediction_one_shared++; // Increment case 1 counter
-            it->set_valid(false);                // ← invalid 시켜서 dir 자체 lru eviction을 막아놨음
+            it->set_valid(false);                // Mark the pending victim invalid so LRU cannot select it again.
 
             it->clear_cpu_bit(cpu_mask);
-
-            // Clear CPU bit first
-            // it->clear_cpu_bit(cpu_mask);
-            // NOISY_mshr. erase dir entry whether queue size is full or not
-            // it->clear_cpu_bit(cpu_mask);
-
-            // if (it->cpu_mask() == 0) {
-            //   // All CPUs cleared - Direct deletion
-            //   it->set_valid(false);
-            //   // extern uint64_t TABLE_ENTRY_COUNT;
-            //   // double occupancy_rate = (100.0 * dir_table.size() / TABLE_ENTRY_COUNT);
-            //   dir_table.erase(it);
-            //   // fmt::print("[DIRECT_DELETE] Tag:{:#x} CPU:{} Ch:{} Cycle:{} Occupancy:{:.2f}% - Entry deleted\n",
-            //   //            tag, fill_mshr.cpu, channel_id, global_sim_cycle, occupancy_rate);
-            // }
 
             // Queue full: Check all entries for shared blocks and replace them
             if (my_queue.size() >= 2) {
@@ -808,58 +623,27 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
               global_full_prediction_insertion++;
             }
 
-            // Queue insertion is now handled in the if-else block above
-            // it->clear_cpu_bit(cpu_mask);
-            // if(it->cpu_mask() == 0) {
-            //       my_queue.emplace_back(tag, channel_id, cpu_mask, global_sim_cycle, true);
-            // }
-            // else{
-            //       my_queue.emplace_back(tag, channel_id, cpu_mask, global_sim_cycle,false);
-
-            // }
-            // fmt::print("[QUEUE_INSERT] LLC_{} Tag:{:#x} CPU:{} Ch:{} Cycle:{} QueueSize:{}/{} Remaining:{:08b}\n",
-            //            llc_index, tag, fill_mshr.cpu, channel_id, global_sim_cycle,
-            //            my_queue.size(), NOISY_EVICTION_QUEUE_SIZE, it->cpu_mask());
           } else {
             // Case 3: Multiple CPUs still holding this block
             global_prediction_cpu_shared_more_than_two++; // Increment case 3 counter
           }
         } else {
-          // Directory miss - still insert to queue to maintain FIFO ordering
-          // if (my_queue.size() >= NOISY_EVICTION_QUEUE_SIZE) {
-          //   global_queue_full_stall_count++;
-          //   return false;
-          // }
-          // my_queue.emplace_back(tag, channel_id, cpu_mask, global_sim_cycle);
-          // fmt::print("[DIR_MISS_INSERT] LLC_{} Tag:{:#x} CPU:{} Ch:{} Cycle:{} QueueSize:{}\n",
-          //            llc_index, tag, fill_mshr.cpu, channel_id, global_sim_cycle, my_queue.size());
         }
       }
-      // ================================================================
 #endif
     }
 
-    //
     if (way->valid && way->dirty) {
       request_type writeback_packet;
 
       writeback_packet.cpu = fill_mshr.cpu;
       writeback_packet.address = way->address;
-      // writeback_packet.address = fill_mshr.address;
       writeback_packet.data = way->data;
       writeback_packet.instr_id = fill_mshr.instr_id;
       writeback_packet.ip = 0;
       writeback_packet.type = access_type::WRITE;
       writeback_packet.pf_metadata = way->pf_metadata;
       writeback_packet.response_requested = false;
-
-      // if (NAME.find("LLC") != std::string::npos) {
-      // fmt::print("[{}] {} evict address: {:#x} v_address: {:#x} prefetch_metadata: {}\n", NAME, __func__, writeback_packet.address,
-      // writeback_packet.v_address,
-      //  fill_mshr.pf_metadata);
-      // }
-
-      //  fmt::print("[{}] \n",NAME);
 
       if constexpr (champsim::debug_print) {
         fmt::print("[{}] {} evict address: {:#x} v_address: {:#x} prefetch_metadata: {}\n", NAME, __func__, writeback_packet.address,
@@ -869,14 +653,6 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
       // inclusive
       success = lower_level->add_wq(writeback_packet);
 
-      /* Won Hur(20241218) : Non-Inclusive cache (LLC) */
-      // if (NAME.find("LLC") != std::string::npos) {
-      //   if constexpr (champsim::debug_print) {
-      //     fmt::print("No evict propagation for LLC!\n");
-      //   }
-      // } else {
-      // success = lower_level->add_wq(writeback_packet);
-      // }
     }
 
     if (success) {
@@ -931,11 +707,6 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
   const auto hit = (way != set_end);
   const auto useful_prefetch = (hit && way->prefetch && !handle_pkt.prefetch_from_this);
 
-  // if (hit && current_cycle % 10000 == 0) {
-  //   fmt::print("[DEBUG] Cache HIT | Addr: 0x{:x} | CPU: {} | Level: {} | Set: {} | Way: {}\n", handle_pkt.address, handle_pkt.cpu, NAME,
-  //              get_set_index(handle_pkt.address), std::distance(set_begin, way));
-  // }
-
   if constexpr (champsim::debug_print) {
     fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} data: {:#x} set: {} way: {} ({}) type: {} cycle: {}\n", NAME, __func__,
                handle_pkt.instr_id, handle_pkt.address, handle_pkt.v_address, handle_pkt.data, get_set_index(handle_pkt.address), std::distance(set_begin, way),
@@ -975,29 +746,12 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 
 bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 {
-  // if(current_cycle % 10000==0){
-
-  //   fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} local_prefetch: {} cycle: {}\n", NAME, __func__,
-  //     handle_pkt.instr_id, handle_pkt.address, handle_pkt.v_address,
-  //     access_type_names.at(champsim::to_underlying(handle_pkt.type)), handle_pkt.prefetch_from_this, current_cycle);
-  //   }
 
   if constexpr (champsim::debug_print) {
     fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} local_prefetch: {} cycle: {}\n", NAME, __func__, handle_pkt.instr_id,
                handle_pkt.address, handle_pkt.v_address, access_type_names.at(champsim::to_underlying(handle_pkt.type)), handle_pkt.prefetch_from_this,
                current_cycle);
   }
-
-  // if (NAME.find("LLC") != std::string::npos) {  // "LLC"가 포함된 경우만 출력
-  //     fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} local_prefetch: {} cycle: {}\n",
-  //                NAME, __func__, handle_pkt.instr_id, handle_pkt.address, handle_pkt.v_address,
-  //                access_type_names.at(champsim::to_underlying(handle_pkt.type)), handle_pkt.prefetch_from_this, current_cycle);
-  // }
-
-  // if (handle_pkt.address == 0) {
-  //   fmt::print("[CACHE] ERROR! Empty address received | instr_id: {} | v_address: {:#x} | p_address_hook: {:#x} | cycle: {}\n", handle_pkt.instr_id,
-  //              handle_pkt.v_address, handle_pkt.p_address_hook, current_cycle);
-  // }
 
   mshr_type to_allocate{handle_pkt, current_cycle};
 
@@ -1025,10 +779,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 #endif
 
-  //   if (MSHR.size() >= MSHR_SIZE) {
-  //     fmt::print("[DEBUG_MEM_STALL] CPU {} | MSHR Full MSHR.size {}, MSHR_SIZE: {} - Stalling at Cycle {}\n", cpu,MSHR.size(),MSHR_SIZE , global_sim_cycle);
-  // }
-
   if (mshr_entry != MSHR.end()) // miss already inflight
   {
     if (mshr_entry->type == access_type::PREFETCH && handle_pkt.type != access_type::PREFETCH) {
@@ -1040,7 +790,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     *mshr_entry = mshr_type::merge(*mshr_entry, to_allocate);
   } else {
     if (mshr_full) { // not enough MSHR resource
-      // fmt::print("[DEBUG_MSHR_FULL] {} MSHR is full! Size: {} | MSHR_SIZE: {} | Cycle: {}\n",NAME, MSHR.size(), MSHR_SIZE, current_cycle);
       if constexpr (champsim::debug_print) {
         fmt::print("[{}] {} MSHR full\n", NAME, __func__);
       }
@@ -1061,9 +810,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     fwd_pkt.data = handle_pkt.data;
     fwd_pkt.instr_id = handle_pkt.instr_id;
     fwd_pkt.ip = handle_pkt.ip;
-    fwd_pkt.p_address_hook = handle_pkt.p_address_hook; // by_mj
-    // fmt::print("[DEBUG] Forwarding packet - p_address_hook: {:#x}, v_address: {:#x}, address: {:#x}\n",
-    // fwd_pkt.p_address_hook, fwd_pkt.v_address, fwd_pkt.address);
+    fwd_pkt.p_address_hook = handle_pkt.p_address_hook;
 
     fwd_pkt.instr_depend_on_me = handle_pkt.instr_depend_on_me;
     fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
@@ -1071,21 +818,12 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     bool success;
     if (prefetch_as_load || handle_pkt.type != access_type::PREFETCH) {
 
-      // fmt::print("[DEBUG] Forwarding packet - p_address_hook: {:#x}, v_address: {:#x}, address: {:#x}, current_cycle: {}, success_value: {} \n",
-      //   fwd_pkt.p_address_hook, fwd_pkt.v_address, fwd_pkt.address,current_cycle,success);
-
-      // if (fwd_pkt.address != 0) {
-      //   success = lower_level->add_rq(fwd_pkt);
-
-      // }
-
       success = lower_level->add_rq(fwd_pkt);
 
     } else
       success = lower_level->add_pq(fwd_pkt);
 
     if (!success) {
-      // fmt::print("[DEBUG_MISS] lower_level->add_rq() or add_pq() FAILED! Cycle: {}\n", current_cycle);
       fmt::print("[DEBUG_LOWER] lower_level RQ size: {} | MSHR size: {} | MSHR occupancy: {} | PQ size: {} | Cycle: {}\n", lower_level->rq_occupancy(),
                  MSHR.size(), MSHR_SIZE, lower_level->pq_occupancy(), current_cycle);
 
@@ -1097,7 +835,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     }
 
     // Allocate an MSHR
-    // fmt::print("[DEBUG]: fwd_pkt.response_requested: {} \n", fwd_pkt.response_requested);
 
     if (fwd_pkt.response_requested) {
       MSHR.push_back(to_allocate);
@@ -1110,8 +847,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
           return e.penalty_delayed;
         });
         auto real_cnt = MSHR.size() - penalty_cnt;
-        // fmt::print("[MSHR_ADD] {} | Total:{} | Real:{} | Penalty:{} | Addr:{:#x} | Cycle:{}\n",
-        //            NAME, MSHR.size(), real_cnt, penalty_cnt, to_allocate.address, current_cycle);
       }
 #endif
     }
@@ -1124,11 +859,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
 bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
 {
-  // fmt::print("@@@@@@@@@@@@@@@@@@@@@@@\n");
-
-  // fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} local_prefetch: {} cycle: {}\n", NAME, __func__, handle_pkt.instr_id,
-  //            handle_pkt.address, handle_pkt.v_address, access_type_names.at(champsim::to_underlying(handle_pkt.type)), handle_pkt.prefetch_from_this,
-  //            current_cycle);
 
   if constexpr (champsim::debug_print) {
     fmt::print("[{}] {} instr_id: {} address: {:#x} v_address: {:#x} type: {} local_prefetch: {} cycle: {}\n", NAME, __func__, handle_pkt.instr_id,
@@ -1138,7 +868,6 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
 
   inflight_writes.emplace_back(handle_pkt, current_cycle);
   inflight_writes.back().event_cycle = current_cycle + (warmup ? 0 : FILL_LATENCY);
-  // inflight_writes.back().event_cycle = current_cycle + (warmup ? 1 : FILL_LATENCY);
 
   ++sim_stats.misses[champsim::to_underlying(handle_pkt.type)][handle_pkt.cpu];
 
@@ -1173,7 +902,7 @@ long CACHE::operate()
   long progress{0};
 
 #ifdef VIRTUAL_MSHR_ORACLE_STUDY_DEBUG
-  // ========== [VIRTUAL_MSHR] Move penalty-delayed entries to virtual MSHR ==========
+  // VIRTUAL_MSHR: Move penalty-delayed entries to virtual MSHR
   auto penalty_it = std::find_if(std::begin(MSHR), std::end(MSHR),
                                   [](const auto& entry) { return entry.penalty_delayed; });
   
@@ -1182,7 +911,6 @@ long CACHE::operate()
     virtual_mshr.push_back(*penalty_it);
     
     if (NAME.find("LLC") != std::string::npos) {
-      // fmt::print("[VIRTUAL_MOVE] {} | Addr:{:#x} | MSHR:{} → Virtual:{} | Cycle:{}\n",
       //            NAME, penalty_it->address, MSHR.size(), virtual_mshr.size(), current_cycle);
     }
     
@@ -1194,7 +922,7 @@ long CACHE::operate()
                                [](const auto& entry) { return entry.penalty_delayed; });
   }
   
-  // ========== [VIRTUAL_MSHR] Process virtual MSHR entries ==========
+  // VIRTUAL_MSHR: Process virtual MSHR entries
   // Check if any virtual MSHR entries are ready to be processed
   auto virtual_ready_it = std::find_if(std::begin(virtual_mshr), std::end(virtual_mshr),
                                        [cycle = current_cycle](const auto& entry) {
@@ -1207,7 +935,6 @@ long CACHE::operate()
     MSHR.back().penalty_delayed = false;  // Clear penalty flag
     
     if (NAME.find("LLC") != std::string::npos) {
-      // fmt::print("[VIRTUAL_RETURN] {} | Addr:{:#x} | VirtualSize:{} | MSHR_Size:{} | Cycle:{}\n",
       //            NAME, virtual_ready_it->address, virtual_mshr.size(), MSHR.size(), current_cycle);
     }
     
@@ -1217,34 +944,22 @@ long CACHE::operate()
 
   // //cache_every_cycle_Noisy_eviction_Qsize
 #ifdef NOISY_WITH_PENALTY
-  // ========== [NOISY_WITH_PENALTY] Process Directory Erase Every Cycle ==========
+  // NOISY_WITH_PENALTY: Process Directory Erase Every Cycle
   if (NAME.find("LLC") != std::string::npos && !warmup) {
     extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
-    // Determine which LLC this is (e.g., LLC_0 → 0, LLC_1 → 1, LLC_2 → 2)
+    // Determine which LLC this is (e.g., LLC_0 -> 0, LLC_1 -> 1, LLC_2 -> 2)
     int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
     auto& my_queue = noisy_eviction_queues[llc_index];
 
-
-    //     // ========== [QUEUE CLEANUP] Remove old entries from write queue ==========
-    // if (!my_queue.empty()) {
-    //   auto& front = my_queue.front();
-    //   uint64_t elapsed = global_sim_cycle - front.cycle_sent;
-    //   if (elapsed >= ROUND_TRIP_PENALTY*2) {
-    //     my_queue.pop_front();
-    //   }
-    // }
-
-
-    // ========== [PARALLEL DIRECTORY ERASE] Process all entries at half round-trip ==========
+    // PARALLEL DIRECTORY ERASE: Process all entries at half round-trip
     // Check all entries in queue and erase directory if elapsed >= 324 cycles
     for (auto& entry : my_queue) {
       if (!entry.dir_erased) {
         uint64_t elapsed = global_sim_cycle - entry.cycle_sent;
         uint64_t target_cycle = ROUND_TRIP_PENALTY / 2;
 
-        // Allow ±50 cycle tolerance around target (274~374 cycles for 324 target)
-        // if (elapsed >= (target_cycle - 50) && elapsed <= (target_cycle + 50)) {
+        // Allow a 50-cycle window on either side of the 324-cycle target.
         if (elapsed >= target_cycle) {
           auto& dir_table = global_directory_table[entry.channel_id];
           auto dir_it = std::find_if(dir_table.begin(), dir_table.end(), [tag = entry.cacheline / 64](const DirectoryEntry& e) { return e.tag() == tag; });
@@ -1258,14 +973,9 @@ long CACHE::operate()
               dir_table.erase(dir_it);
               entry.dir_erased = true;
               global_noisy_dir_erase++; // Increment directory erase counter
-              // fmt::print("[DIR_ERASE] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} QueueSize:{}/{} - Erased\n",
-              //            llc_index, entry.cacheline / 64, entry.channel_id, global_sim_cycle, elapsed,
-              //            my_queue.size(), NOISY_EVICTION_QUEUE_SIZE);
             } else {
               // CPUs still using, mark as processed but don't erase
               entry.dir_erased = true;
-              // fmt::print("[DIR_SKIP] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} Remaining:{:08b} - Skipped\n",
-              //            llc_index, entry.tag, entry.channel_id, global_sim_cycle, elapsed, dir_it->cpu_mask());
             }
 #ifdef FSCALE_DIRECTORY_SCALING
           } else if (directory_consume_dummy(entry.channel_id)) {
@@ -1276,25 +986,22 @@ long CACHE::operate()
           } else {
             // Directory entry not found (already deleted or never existed)
             entry.dir_erased = true;
-            // fmt::print("[DIR_MISS] LLC_{} Tag:{:#x} Ch:{} Cycle:{} - Not found\n",
-            //            llc_index, entry.tag, entry.channel_id, global_sim_cycle);
           }
         }
       }
     }
   }
-  // ================================================================
 #endif
 
 #if (defined(NOISY_WITH_PENALTY) || defined(NOISY_WITH_FULL_PREDICTION)) && ENABLE_NOISY_WRITE_QUEUE
-  // ========== [NOISY_WRITE_QUEUE] Process Dirty Eviction Queue Every Cycle ==========
+  // NOISY_WRITE_QUEUE: Process Dirty Eviction Queue Every Cycle
   if (NAME.find("LLC") != std::string::npos && !warmup) {
     extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
     int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
     auto& my_write_queue = noisy_write_queues[llc_index];
 
-    // ========== [QUEUE CLEANUP] Remove old entries from write queue ==========
+    // QUEUE CLEANUP: Remove old entries from write queue
     if (!my_write_queue.empty()) {
       auto& front = my_write_queue.front();
       uint64_t elapsed = global_sim_cycle - front.cycle_sent;
@@ -1303,7 +1010,7 @@ long CACHE::operate()
       }
     }
 
-    // ========== [PARALLEL DIRECTORY ERASE] Process borrowed clean entries only ==========
+    // PARALLEL DIRECTORY ERASE: Process borrowed clean entries only
     // Note: Real dirty evictions don't need directory erase (writeback = exclusive ownership)
     for (auto& entry : my_write_queue) {
       // Only process borrowed clean entries
@@ -1311,7 +1018,7 @@ long CACHE::operate()
         uint64_t elapsed = global_sim_cycle - entry.cycle_sent;
         uint64_t target_cycle = ROUND_TRIP_PENALTY / 2;
 
-        // Allow ±50 cycle tolerance around target
+        // Allow a 50-cycle window on either side of the target.
         if (elapsed >= (target_cycle - 50) && elapsed <= (target_cycle + 50)) {
           auto& dir_table = global_directory_table[entry.channel_id];
           auto dir_it = std::find_if(dir_table.begin(), dir_table.end(), 
@@ -1326,15 +1033,10 @@ long CACHE::operate()
             if (dir_it->cpu_mask() == 0) {
               dir_table.erase(dir_it);
               entry.dir_erased = true;
-              // global_noisy_dir_erase++; // Increment directory erase counter
               global_noisy_dir_erase++;
-              // fmt::print("[BORROWED_CLEAN_ERASE] LLC_{} Tag:{:#x} Ch:{} Cycle:{} - Erased\n",
-              //            llc_index, entry.cacheline/64, entry.channel_id, global_sim_cycle);
             } else {
               // CPUs still using, mark as processed
               entry.dir_erased = true;
-              // fmt::print("[BORROWED_CLEAN_SKIP] LLC_{} Tag:{:#x} Ch:{} Remaining:{:08b}\n",
-              //            llc_index, entry.cacheline/64, entry.channel_id, dir_it->cpu_mask());
             }
 #ifdef FSCALE_DIRECTORY_SCALING
           } else if (directory_consume_dummy(entry.channel_id)) {
@@ -1350,15 +1052,14 @@ long CACHE::operate()
       }
     }
   }
-  // ================================================================
 #endif
 
 #ifdef NOISY_WITH_FULL_PREDICTION
-  // ========== [NOISY_WITH_PENALTY] Process Eviction Queue Every Cycle ==========
+  // NOISY_WITH_PENALTY: Process Eviction Queue Every Cycle
   if (NAME.find("LLC") != std::string::npos && !warmup) {
     extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
-    // Determine which LLC this is (e.g., LLC_0 → 0, LLC_1 → 1, LLC_2 → 2)
+    // Determine which LLC this is (e.g., LLC_0 -> 0, LLC_1 -> 1, LLC_2 -> 2)
     int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
     auto& my_queue = noisy_eviction_queues[llc_index];
 
@@ -1369,21 +1070,18 @@ long CACHE::operate()
 
       // Check if ready to remove from queue (full round-trip done)
       if (elapsed >= ROUND_TRIP_PENALTY) {
-        // fmt::print("[QUEUE_REMOVE] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} QueueSize:{}/{} - Removed\n",
-        //            llc_index, front.tag, front.channel_id, global_sim_cycle, elapsed,
-        //            my_queue.size(), NOISY_EVICTION_QUEUE_SIZE);
         my_queue.pop_front();
       }
     }
 
-    // ========== [PARALLEL DIRECTORY ERASE] Process all entries at half round-trip ==========
+    // PARALLEL DIRECTORY ERASE: Process all entries at half round-trip
     // Check all entries in queue and erase directory if elapsed >= 324 cycles
     for (auto& entry : my_queue) {
       if (!entry.dir_erased) {
         uint64_t elapsed = global_sim_cycle - entry.cycle_sent;
         uint64_t target_cycle = ROUND_TRIP_PENALTY / 2;
 
-        // Allow ±50 cycle tolerance around target (274~374 cycles for 324 target)
+        // Allow +/-50 cycle tolerance around target (274~374 cycles for 324 target)
         if (elapsed >= (target_cycle - 50) && elapsed <= (target_cycle + 50)) {
           auto& dir_table = global_directory_table[entry.channel_id];
           auto dir_it = std::find_if(dir_table.begin(), dir_table.end(), [tag = entry.cacheline / 64](const DirectoryEntry& e) { return e.tag() == tag; });
@@ -1394,8 +1092,6 @@ long CACHE::operate()
 
             // Check cpu_mask before deletion for debugging
             if (dir_it->cpu_mask() == 0) {
-              // fmt::print("[DIR_ERASE_ZERO] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} cpu_mask:0 - Deleting\n",
-              //  llc_index, entry.tag, entry.channel_id, global_sim_cycle, elapsed);
                       
               global_noisy_dir_erase_candidate_zero++; // Increment zero cpu_mask counter
         
@@ -1410,8 +1106,6 @@ long CACHE::operate()
               entry.dir_erased = true;
 
               if (!entry.print_once) {
-                // fmt::print("[DIR_ERASE_NONZERO] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} cpu_mask:{:08b} - NOT deleting\n", llc_index, entry.tag,
-                          //  entry.channel_id, global_sim_cycle, elapsed, dir_it->cpu_mask());
                 global_noisy_dir_erase_candidate_nonzero++; // Increment non-zero cpu_mask counter
                 entry.print_once = true;                    // Mark as printed to prevent repeated counting
               }
@@ -1420,20 +1114,16 @@ long CACHE::operate()
           } else {
             // Directory entry not found (already deleted or never existed)
             entry.dir_erased = true;
-            // fmt::print("[DIR_MISS] LLC_{} Tag:{:#x} Ch:{} Cycle:{} - Not found\n",
-            //            llc_index, entry.tag, entry.channel_id, global_sim_cycle);
           }
         }
       }
     }
   }
-  // ================================================================
 #endif
 
   if (NAME.find("LLC") != std::string::npos) {
     for (int i = 0; i < DRAM_CHANNELS; ++i) {
       if (!eviction_queue[i].empty()) {
-        // 큐의 첫 번째 entry를 가져옴
         EvictionMessage evicted_entry = eviction_queue[i].front();
 
         uint64_t evicted_p_addr_tag = evicted_entry.evicted_p_address;
@@ -1441,7 +1131,7 @@ long CACHE::operate()
         uint64_t evicted_cpu_mask = evicted_entry.cpu_bitmask;
         uint64_t request_cycle = evicted_entry.request_cycle;
 
-        // Determine which LLC this is (e.g., LLC_2 → 2) 4th character
+        // Determine which LLC this is (e.g., LLC_2 -> 2) 4th character
         int llc_index = std::stoi(NAME.substr(NAME.find("LLC_") + 4));
 
         // Check if this LLC is responsible for any of the CPUs in cpu_bitmask
@@ -1450,47 +1140,26 @@ long CACHE::operate()
           if ((evicted_cpu_mask >> cpu) & 1) {
             if ((cpu / 2) == llc_index) {
               relevant = true;
-              // break; 이걸 주석함으로써 10000001 이렇게 1이 두개 이상인 LLC도 다 선택이 됨.
             }
           }
         }
 
-        // cpu mask를 보고 해당 캐시만 처리 ex) cpu0 -> LLC 0
+        // The CPU mask identifies which LLC should handle the invalidation.
         if (relevant) {
 
-          // 조건 체크: global_sim_cycle이 request_cycle보다 648 사이클 이상 크다면 왕복 648cycle, 편도 324cycle
           if (global_sim_cycle - request_cycle >= (ROUND_TRIP_PENALTY / 2)) {
-            // ✅ Step 2: 해당 eviction address가 캐시에 있는지 확인
             auto [set_begin, set_end] = get_set_span(evicted_p_addr_tag);
-            // auto block_it = std::find_if(set_begin, set_end,
-            //  [&](const BLOCK& block) { return block.valid && (block.address >> OFFSET_BITS) == (evicted_p_addr_tag >> OFFSET_BITS); });
-            // 어차피 64 나뉘어서 도착함.
             auto block_it =
                 std::find_if(set_begin, set_end, [&](const BLOCK& block) { return block.valid && (block.address >> OFFSET_BITS) == (evicted_p_addr_tag); });
 
-            // fmt::print("[{}] Checking evicted_p_addr_tag: {:#x}\n", NAME, evicted_p_addr_tag);
-
             if (block_it != set_end) {
-              // ✅ Step 3: 블록 무효화 (Eviction 수행)
               block_it->valid = false;
 
-              // 이거 가끔 뜨는거 확인했음. evict hit.
-              // fmt::print("[Invalidation][CACHE_EVICT_HIT] [{}] Evicted from cache | Set: {} | Way: {} | p_addr: {:#x} | CPU Mask: {:08b}, global_sim_cycle
-              // {}, "
-              //            "request_cycle {}, {}\n",
-              //            NAME, get_set_index(evicted_p_addr_tag), std::distance(set_begin, block_it), evicted_p_addr_tag, evicted_cpu_mask, global_sim_cycle,
-              //            request_cycle, OFFSET_BITS);
             } else {
-              // fmt::print("[Invalidation][CACHE_EVICT_MISS] Address not found in cache | p_addr: {:#x}, CPU Mask: {:08b}, global_sim_cycle {}, request_cycle
-              // {}\n", evicted_p_addr_tag, evicted_cpu_mask, global_sim_cycle, request_cycle);
             }
 
-            // entry를 pop하고 디버그 출력
             eviction_queue[i].pop();
           }
-          // fmt::print("[Invalidation][CACHE_EVICT] Evicted | p_addr: {:#x}, v_addr: {:#x}, CPU Mask: {:08b} | Queue Size: {} request_cycle {},
-          // global_sim_cycle
-          // {}\n", evicted_p_addr_tag, evicted_v_addr, evicted_cpu_mask, eviction_queue[i].size(), request_cycle, global_sim_cycle);
         }
       }
     }
@@ -1499,21 +1168,10 @@ long CACHE::operate()
   for (auto ul : upper_levels)
     ul->check_collision();
 
-  // if (current_cycle % 100000 == 0) {
-
-  // fmt::print("check collision after code \n");
-  //   }
-
   // Finish returns
   std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) { this->finish_packet(pkt); });
   progress += std::distance(std::cbegin(lower_level->returned), std::cend(lower_level->returned));
   lower_level->returned.clear();
-
-  // if (current_cycle % 10000 == 0) {
-  //   if (lower_level->returned.empty()) {
-  //     fmt::print("[DEBUG] lower_level->returned empty! size: {} packets at cycle {}\n", lower_level->returned.size(), current_cycle);
-  //   }
-  // }
 
   // Finish translations
   if (lower_translate != nullptr) {
@@ -1524,22 +1182,6 @@ long CACHE::operate()
 
   // Perform fills
   auto fill_bw = MAX_FILL;
-
-  // Debug: MSHR occupancy tracking (commented out - only show when full)
-  // if (NAME.find("LLC") != std::string::npos && MSHR.size() > 0 && current_cycle % 100000 == 0) {
-  //   fmt::print("[MSHR_OCCUPANCY] {} Cycle:{} Size:{}/{} ({:.1f}%) Pending_Events:[",
-  //              NAME, current_cycle, MSHR.size(), MSHR_SIZE,
-  //              (MSHR.size() * 100.0) / MSHR_SIZE);
-  //   int count = 0;
-  //   for (const auto& entry : MSHR) {
-  //     if (count++ < 5) {  // Show first 5 entries
-  //       fmt::print(" {}:{}", entry.event_cycle > current_cycle ? entry.event_cycle - current_cycle : 0,
-  //                  entry.event_cycle > current_cycle ? "waiting" : "ready");
-  //     }
-  //   }
-  //   if (MSHR.size() > 5) fmt::print(" ...+{} more", MSHR.size() - 5);
-  //   fmt::print(" ]\n");
-  // }
 
   for (auto q : {std::ref(MSHR), std::ref(inflight_writes)}) {
     auto [fill_begin, fill_end] =
@@ -1584,21 +1226,12 @@ long CACHE::operate()
   progress += std::distance(last_not_missed, std::end(inflight_tag_check));
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
-  // if (current_cycle % 100000 == 0) {
-
-  //   fmt::print("[DEBUG] try_hit current cycle: {}\n", current_cycle);
-  // }
-
   // Perform tag checks
   auto do_tag_check = [this](const auto& pkt) {
     if (this->try_hit(pkt))
       return true;
 
-    // fmt::print("[DEBUG_TAG_CHECK] Addr: {:#x} | Type: {} | match_offset_bits: {} | Cycle: {}\n", pkt.address,
-    //  access_type_names.at(champsim::to_underlying(pkt.type)), this->match_offset_bits, current_cycle);
-    // if (pkt.type == access_type::WRITE)
     if (pkt.type == access_type::WRITE && !this->match_offset_bits)
-      // if (pkt.type == access_type::WRITE)
       return this->handle_write(pkt); // Treat writes (that is, writebacks) like fills
     else
       return this->handle_miss(pkt); // Treat writes (that is, stores) like reads
@@ -1613,24 +1246,8 @@ long CACHE::operate()
 
   impl_prefetcher_cycle_operate();
 
-  // if (current_cycle %100000 ==0){
-  // fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} stash consumed: {} remaining: {} channel consumed: {} pq consumed {} unused consume
-  // bw {}\n", NAME, __func__, current_cycle,
-  //   tag_bw_consumed, std::size(inflight_tag_check),
-  //   stash_bandwidth_consumed, std::size(translation_stash),
-  //   channels_bandwidth_consumed, pq_bandwidth_consumed, tag_bw);
-  // }
-
-  // if constexpr (champsim::debug_print) {
-  //   fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} stash consumed: {} remaining: {} channel consumed: {} pq consumed {} unused
-  //   consume bw {}\n", NAME, __func__, current_cycle,
-  //       tag_bw_consumed, std::size(inflight_tag_check),
-  //       stash_bandwidth_consumed, std::size(translation_stash),
-  //       channels_bandwidth_consumed, pq_bandwidth_consumed, tag_bw);
-  // }
-
 #ifdef MSHR_PRESSURE_DEBUG
-  // ========== [MSHR_PRESSURE_DEBUG] Periodic MSHR status monitoring ==========
+  // MSHR_PRESSURE_DEBUG: Periodic MSHR status monitoring
   static uint64_t mshr_debug_print_counter = 0;
   static uint64_t mshr_last_debug_cycle = 0;
   
@@ -1697,133 +1314,10 @@ long CACHE::operate()
   }
   
   // Print every DEBUG_PRINT_INTERVAL cycles for LLC_0 only
-//   if (NAME == "LLC_0" && !warmup) {
-    
-//     // Only print periodically
-//     if (global_sim_cycle >= mshr_last_debug_cycle + DEBUG_PRINT_INTERVAL) {
-//     // if (global_sim_cycle >= mshr_last_debug_cycle + 5) {
-//       mshr_last_debug_cycle = global_sim_cycle;
-//       mshr_debug_print_counter++;
-      
-//       fmt::print("\n===== [MSHR_PRESSURE] Status (Cycle:{}, Counter:{}) =====\n", 
-//                  global_sim_cycle, mshr_debug_print_counter);
-      
-//       // Helper lambda to print cache MSHR status
-//       auto print_mshr = [&](CACHE* cache, uint64_t full_count) {
-//         if (!cache) return;
-        
-//         uint64_t total_size = cache->MSHR.size();
-//         uint64_t waiting = 0, ready = 0;
-        
-// #ifdef VIRTUAL_MSHR_ORACLE_STUDY_DEBUG
-//         uint64_t penalty_count = 0;
-//         for (const auto& e : cache->MSHR) {
-//           if (e.penalty_delayed) penalty_count++;
-//           if (e.event_cycle > current_cycle) waiting++;
-//           else ready++;
-//         }
-//         uint64_t real_size = total_size - penalty_count;
-//         double real_occupancy = (cache->MSHR_SIZE > 0) ? (100.0 * real_size / cache->MSHR_SIZE) : 0.0;
-//         bool is_full = (real_size >= cache->MSHR_SIZE);
-        
-//         std::string overflow = (total_size > cache->MSHR_SIZE) ? " OVERFLOW!" : "";
-        
-//         fmt::print("[MSHR_PRESSURE] {} | Real:{}/{} ({:.1f}%) | Total:{} | Penalty:{} | Full:{} | Ready:{} Waiting:{} | FullCount:{}{}\n",
+
 //                    cache->NAME, real_size, cache->MSHR_SIZE, real_occupancy, total_size, penalty_count,
 //                    is_full ? "YES" : "NO", ready, waiting, full_count, overflow);
-        
-//         // Debug: Show penalty entries if any
-//         if (penalty_count > 0 && cache->NAME.find("LLC") != std::string::npos) {
-//           fmt::print("  [PENALTY_DEBUG] Penalty entries: ");
-//           int count = 0;
-//           for (const auto& e : cache->MSHR) {
-//             if (e.penalty_delayed && count++ < 5) {
-//               fmt::print("Addr:{:#x} EventCycle:{} ", e.address, e.event_cycle);
-//             }
-//           }
-//           fmt::print("(showing {}/{})\n", std::min((int)penalty_count, 5), penalty_count);
-//         }
-// #else
-//         for (const auto& e : cache->MSHR) {
-//           if (e.event_cycle > current_cycle) waiting++;
-//           else ready++;
-//         }
-//         double occupancy = (cache->MSHR_SIZE > 0) ? (100.0 * total_size / cache->MSHR_SIZE) : 0.0;
-//         bool is_full = (total_size >= cache->MSHR_SIZE);
-        
-//         fmt::print("[MSHR_PRESSURE] {} | Size:{}/{} ({:.1f}%) | Full:{} | Ready:{} Waiting:{} | FullCount:{}\n",
-//                    cache->NAME, total_size, cache->MSHR_SIZE, occupancy,
-//                    is_full ? "YES" : "NO", ready, waiting, full_count);
-// #endif
-//       };
-      
-//       // Get all cache pointers from generated environment
-//       extern std::vector<CACHE*> g_llc_caches;
-//       extern std::vector<CACHE*> g_l1i_caches;
-//       extern std::vector<CACHE*> g_l1d_caches;
-//       extern std::vector<CACHE*> g_l2c_caches;
-      
-//       // Print L1I
-//       fmt::print("\n--- L1I Caches ---\n");
-//       for (size_t i = 0; i < g_l1i_caches.size(); i++) {
-//         auto* cache = g_l1i_caches[i];
-//         uint64_t fc = (i == 0) ? global_mshr_full_count_L1I_0 :
-//                       (i == 1) ? global_mshr_full_count_L1I_1 :
-//                       (i == 2) ? global_mshr_full_count_L1I_2 :
-//                       (i == 3) ? global_mshr_full_count_L1I_3 :
-//                       (i == 4) ? global_mshr_full_count_L1I_4 : global_mshr_full_count_L1I_5;
-//         print_mshr(cache, fc);
-//       }
-      
-//       // Print L1D  
-//       fmt::print("\n--- L1D Caches ---\n");
-//       for (size_t i = 0; i < g_l1d_caches.size(); i++) {
-//         auto* cache = g_l1d_caches[i];
-//         uint64_t fc = (i == 0) ? global_mshr_full_count_L1D_0 :
-//                       (i == 1) ? global_mshr_full_count_L1D_1 :
-//                       (i == 2) ? global_mshr_full_count_L1D_2 :
-//                       (i == 3) ? global_mshr_full_count_L1D_3 :
-//                       (i == 4) ? global_mshr_full_count_L1D_4 : global_mshr_full_count_L1D_5;
-//         print_mshr(cache, fc);
-//       }
-      
-//       // Print L2C
-//       fmt::print("\n--- L2C Caches ---\n");
-//       for (size_t i = 0; i < g_l2c_caches.size(); i++) {
-//         auto* cache = g_l2c_caches[i];
-//         uint64_t fc = (i == 0) ? global_mshr_full_count_L2C_0 :
-//                       (i == 1) ? global_mshr_full_count_L2C_1 :
-//                       (i == 2) ? global_mshr_full_count_L2C_2 :
-//                       (i == 3) ? global_mshr_full_count_L2C_3 :
-//                       (i == 4) ? global_mshr_full_count_L2C_4 : global_mshr_full_count_L2C_5;
-//         print_mshr(cache, fc);
-//       }
-      
-//       // Print LLC
-//       fmt::print("\n--- LLC Caches ---\n");
-//       for (auto* llc : g_llc_caches) {
-//         int idx = std::stoi(llc->NAME.substr(llc->NAME.find("LLC_") + 4));
-//         uint64_t fc = (idx == 0) ? global_mshr_full_count_LLC_0 :
-//                       (idx == 1) ? global_mshr_full_count_LLC_1 :
-//                       (idx == 2) ? global_mshr_full_count_LLC_2 : global_mshr_full_count_LLC_3;
-//         print_mshr(llc, fc);
-//       }
-      
-// #ifdef VIRTUAL_MSHR_ORACLE_STUDY_DEBUG
-//       // Print total penalty assignments and Virtual MSHR effectiveness
-//       extern uint64_t global_total_penalty_assigned;
-//       extern uint64_t global_virtual_mshr_allowed_count;
-//       fmt::print("\n[VIRTUAL_MSHR_DEBUG] Total penalties assigned: {}\n",
-//                  global_total_penalty_assigned);
-//       fmt::print("[VIRTUAL_MSHR_DEBUG] Virtual MSHR allowed requests: {} (would be blocked in physical MSHR)\n",
-//                  global_virtual_mshr_allowed_count);
-// #endif
-      
-//       fmt::print("========================================================\n");
 
-//     }
-//   }
-  // ============================================================================
 #endif
 
   return progress;
@@ -1925,22 +1419,11 @@ void CACHE::finish_packet(const response_type& packet)
     fmt::print(stderr, "[{}_MSHR] {} cannot find a matching entry! address: {:#x} v_address: {:#x}\n", NAME, __func__, packet.address, packet.v_address);
     assert(0);
   }
-  // else{
-  //       fmt::print("[DEBUG_FINISH_PACKET] Found MSHR entry: address: {:#x} v_address: {:#x} instr_id: {} Cycle: {}\n",
-  //                  mshr_entry->address, mshr_entry->v_address, mshr_entry->instr_id, current_cycle);
-
-  // }
 
   // MSHR holds the most updated information about this request
   mshr_entry->data = packet.data;
   mshr_entry->pf_metadata = packet.pf_metadata;
   mshr_entry->event_cycle = current_cycle + (warmup ? 0 : FILL_LATENCY);
-
-  // if (current_cycle % 10000 == 0) {
-  //   fmt::print("[{}_MSHR] {} instr_id: {} address: {:#x} data: {:#x} type: {} to_finish: {} event: {} current: {}\n", NAME, __func__, mshr_entry->instr_id,
-  //              mshr_entry->address, mshr_entry->data, access_type_names.at(champsim::to_underlying(mshr_entry->type)), std::size(lower_level->returned),
-  //              mshr_entry->event_cycle, current_cycle);
-  // }
 
   if constexpr (champsim::debug_print) {
     fmt::print("[{}_MSHR] {} instr_id: {} address: {:#x} data: {:#x} type: {} to_finish: {} event: {} current: {}\n", NAME, __func__, mshr_entry->instr_id,
@@ -1959,61 +1442,26 @@ void CACHE::finish_translation(const response_type& packet)
     return (entry.v_address >> LOG2_PAGE_SIZE) == page_num;
   };
   auto mark_translated = [p_page = packet.data, this](auto& entry) {
-    // fmt::print("[CACHE] Finish_Translation - v_address: {:#x}, p_address_hook: {:#x}, translated address: {:#x}, cycle: {}, type: {}\n",
-    //   entry.v_address, entry.p_address_hook, champsim::splice_bits(entry.p_address_hook, entry.v_address, LOG2_PAGE_SIZE), current_cycle,
-    //   access_type_names.at(champsim::to_underlying(entry.type)));
 
-    // entry.address = champsim::splice_bits(p_page, entry.v_address, LOG2_PAGE_SIZE); // translated address
-    // entry.address = p_page; // by_mj 이거 vmem.cc에서 p_address_hook 으로 바꿔놓고 p_page로 해놓으니까 캐시 수행을 못해버림 p_address_hook으로 바꿔주면
-
-    //   if (entry.p_address_hook == 0) {
-    //     fmt::print("[ERROR] p_address_hook is 0! Setting fallback value.\n");
-    //     entry.p_address_hook = 0x100000; // 예비 기본값
-    // }
-    // entry.address =167738732424;
-    // entry.address =entry_;
-    //   if(p_page ==0){
-    //     entry.address = champsim::splice_bits(entry.v_address, entry.v_address, LOG2_PAGE_SIZE); // translated address
-    //   }
-    //   else{
-    //   entry.address = champsim::splice_bits(p_page, entry.v_address, LOG2_PAGE_SIZE); // translated address
-    // }
-
-    // entry.address = champsim::splice_bits(p_page, entry.v_address, LOG2_PAGE_SIZE); // translated address
-
-    // entry.address = entry.p_address_hook; // by_mj error occurs
-
-    uint8_t cpu_num = entry.cpu;                        // 현재 CPU 번호
-    uint64_t vpage = entry.v_address >> LOG2_PAGE_SIZE; // VA 페이지 단위
-    uint64_t ppage = entry.p_address_hook;              // 현재 `p_address_hook`
+    uint8_t cpu_num = entry.cpu;
+    uint64_t vpage = entry.v_address >> LOG2_PAGE_SIZE;
+    uint64_t ppage = entry.p_address_hook;
 
     auto key = std::make_tuple(cpu_num, vpage);
 
-    // 새로운 VA → PA 매핑이 들어왔을 때 기존 것을 유지하도록 설정
+    // Keep the first physical mapping observed for each core and virtual page.
     if (vpage_to_ppage_map_cache.find(key) == vpage_to_ppage_map_cache.end()) {
-      // 처음 들어온 p_address_hook 값 저장
       if (ppage == 0) {
-        ppage = p_page; // 초기값이 0이면 대체값 설정
-        // ppage = 0xfffffff; // testsetsetsts
-        // ppage = 167738732424;  // 초기값이 0이면 대체값 설정
+        ppage = p_page; // Fall back to the simulator's translation when the trace supplies no physical address.
       }
       vpage_to_ppage_map_cache[key] = ppage;
     } else {
-      // 기존 값 유지, 새로운 p_address_hook 값 무시
       ppage = vpage_to_ppage_map_cache[key];
     }
 
     entry.address = champsim::splice_bits(ppage, entry.v_address, LOG2_PAGE_SIZE); // translated address
 
-    // entry.address = champsim::splice_bits(p_page, entry.v_address, LOG2_PAGE_SIZE); // baseline translation
-
     entry.is_translated = true; // This entry is now translated
-    // fmt::print("[{}] finish_translation: entry.address: {:#x}, v_address: {:#x}, LOG2_PAGE_SIZE: {}, p_address_hook: {:#x}, current_cycle: {}, entry_cpu :
-    // {}\n",
-    //   NAME ,entry.address, entry.v_address, LOG2_PAGE_SIZE, entry.p_address_hook, current_cycle,entry.cpu);
-
-    // fmt::print("[{}] finish_translation: p_page: {:#x}, v_address: {:#x}, LOG2_PAGE_SIZE: {}, p_address_hook: {:#x}, current_cycle: {}, entry_cpu : {}\n",
-    //   NAME ,p_page, entry.v_address, LOG2_PAGE_SIZE, entry.p_address_hook, current_cycle,entry.cpu);
 
     if constexpr (champsim::debug_print) {
       fmt::print("[{}_TRANSLATE] finish_translation p_page: {:#x}, paddr: {:#x} vaddr: {:#x} cycle: {}\n", this->NAME, p_page, entry.address, entry.v_address,
@@ -2028,10 +1476,6 @@ void CACHE::finish_translation(const response_type& packet)
 
   // Find all packets that match the page of the returned packet
   for (auto& entry : inflight_tag_check) {
-    // if (entry.v_address == 0) {
-    //   fmt::print("[ERROR] Skipping translation: v_address is 0\n");
-    //   continue;
-    // }
 
     if ((entry.v_address >> LOG2_PAGE_SIZE) == (packet.v_address >> LOG2_PAGE_SIZE)) {
       mark_translated(entry);
@@ -2056,7 +1500,6 @@ void CACHE::issue_translation()
       fwd_pkt.ip = q_entry.ip;
 
       if (q_entry.p_address_hook == 0) {
-        // fmt::print("hello!@@@@@@@@@@@@\n");
         fwd_pkt.p_address_hook = 167738732424;
       } else {
         fwd_pkt.p_address_hook = q_entry.p_address_hook;
@@ -2066,8 +1509,6 @@ void CACHE::issue_translation()
       fwd_pkt.is_translated = true;
 
       q_entry.translate_issued = this->lower_translate->add_rq(fwd_pkt);
-      // fmt::print("[ISSUE_TRNASLATION] address: {:#x}, v_address: {:#x}, data: {:#x}, p_address_hook: {:#x}\n",
-      // fwd_pkt.address, fwd_pkt.v_address, fwd_pkt.data, fwd_pkt.p_address_hook);
 
       if constexpr (champsim::debug_print) {
         if (q_entry.translate_issued) {

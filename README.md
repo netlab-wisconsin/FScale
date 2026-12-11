@@ -74,7 +74,7 @@ python3 build.py --mode switch-cache-off --cores 4 \
 
 Each build directory under `build/` contains the simulator binary, effective JSON configuration, and compiler command log. Use `--build-root` to change the output directory.
 
-### Directory scaling (Figure 19)
+### FScale Scalability
 
 Use the `directory-scaling` profile for the experiments that start with a logically full directory. Each directory accounts for virtual entries until requests replace them or the selected mechanism evicts them. This profile supports 4, 8, 16, 32, and 64 simulated cores, corresponding to 2, 4, 8, 16, and 32 hosts.
 
@@ -85,14 +85,14 @@ python3 build.py --profile directory-scaling --mode FScale_with_EB_RED_SC --core
   --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
 ```
 
-Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state. The original experiment assigned six workload threads in order and repeated that order for configurations with more than six cores.
+Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state.
 
 ```bash
 "$CHAMPSIM" "$TRACE_DIR/core-0.trace.xz" "$TRACE_DIR/core-1.trace.xz" \
   "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 10000
 ```
 
-Figure 19 uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
+The scalability analysis uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
 
 ## Run the simulator
 

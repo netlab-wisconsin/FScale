@@ -38,7 +38,7 @@
 #ifdef OPERATION_INTENSITY_PROFILING_MODE
 extern DirectoryOpStats ch0_dir_stats;
 #endif
-extern uint64_t global_sim_cycle;               // by_mj
+extern uint64_t global_sim_cycle;
 #if defined(FSCALE_DIRECTORY_EVALUATION)
 #elif defined(FSCALE_SWITCH_CACHE_EVALUATION)
 
@@ -47,7 +47,6 @@ namespace {
 
 constexpr std::size_t SWITCH_EGRESS_QUEUE_SIZE = 16;
 constexpr uint64_t SWITCH_EGRESS_LINK_LATENCY = 0;
-// constexpr uint64_t SWITCH_EGRESS_LINK_LATENCY = 270; //70ns egress 25 EA 25 retimer 25
 constexpr uint32_t SWITCH_EGRESS_DIR_STALL_MAX_ROUNDS = 256;
 constexpr uint64_t SWITCH_EGRESS_DIR_FULL_ROUND_TRIP_PENALTY = 648;
 constexpr uint64_t SWITCH_EGRESS_Q_FULL_ROUND_TRIP_PENALTY = 648;
@@ -258,7 +257,6 @@ namespace {
 
 constexpr std::size_t SWITCH_EGRESS_QUEUE_SIZE = SWITCH_EGRESS_QUEUE_SIZE_CONFIG;
 constexpr uint64_t SWITCH_EGRESS_LINK_LATENCY = 0;
-// constexpr uint64_t SWITCH_EGRESS_LINK_LATENCY = 270; //70ns egress 25 EA 25 retimer 25
 constexpr uint32_t SWITCH_EGRESS_DIR_STALL_MAX_ROUNDS = 256;
 constexpr uint64_t SWITCH_EGRESS_DIR_FULL_ROUND_TRIP_PENALTY = 648;
 constexpr uint64_t SWITCH_EGRESS_Q_FULL_ROUND_TRIP_PENALTY = 648;
@@ -666,12 +664,6 @@ void MEMORY_CONTROLLER::switch_cache_upsert(uint32_t channel_id, const Directory
     }
   }
 
-  // switch_with_data mode (saved): plain LRU replacement.
-  // if (victim_it == std::end(switch_dir_cache)) {
-  //   victim_it = std::min_element(std::begin(switch_dir_cache), std::end(switch_dir_cache),
-  //                                [](const auto& a, const auto& b) { return a.lru_stamp < b.lru_stamp; });
-  // }
-
   const bool incoming_is_modified = (entry.state() == MESI_M);
   if (victim_it == std::end(switch_dir_cache)) {
     // M-priority policy:
@@ -792,10 +784,6 @@ switch_ingress_stats switch_ingress_drain(champsim::channel& uplink, const switc
 
     if (ingress_cn_packet_debug_budget > 0) {
       --ingress_cn_packet_debug_budget;
-      // fmt::print(
-      //     "[SWITCH-INGRESS-CN-PKT] send_gcyc={} port={} q={} class={}#{} instr_id={} addr={:#x} vaddr={:#x} ip={:#x} type={}\n",
-      //     global_sim_cycle, ingress_port, qname, (is_n ? "N" : "C"), class_seq, pkt.instr_id, pkt.address, pkt.v_address, pkt.ip,
-      //     static_cast<unsigned>(pkt.type));
     }
   };
 #endif
@@ -963,9 +951,6 @@ switch_ingress_stats switch_ingress_drain(champsim::channel& uplink, const switc
   if (ingress_cn_debug_budget > 0 && (input_n + input_c) > 0) {
     const bool stall = (rq_before > stats.rq_moved) || (pq_before > stats.pq_moved) || (wq_before > stats.wq_moved);
     --ingress_cn_debug_budget;
-    // fmt::print("[SWITCH-INGRESS-CN] gcyc={} port={} in(C/N)={}/{} moved(C/N)={}/{} RQ {}/{} PQ {}/{} WQ {}/{}{}\n", global_sim_cycle,
-    //            ingress_port, input_c, input_n, moved_c, moved_n, stats.rq_moved, rq_before, stats.pq_moved, pq_before, stats.wq_moved,
-    //            wq_before, stall ? " STALL" : "");
   }
 #endif
 #else
@@ -1090,7 +1075,7 @@ void MEMORY_CONTROLLER::initiate_requests()
 #endif
 
 #endif
-  //사실 여기부터 egress임.
+  // Process switch egress queues.
 #if defined(FSCALE_DIRECTORY_EVALUATION) || defined(FSCALE_SWITCH_CACHE_EVALUATION)
   for (std::size_t port = 0; port < queues.size(); ++port) {
 #else
@@ -1250,12 +1235,6 @@ void MEMORY_CONTROLLER::initiate_requests()
              SWITCH_EGRESS_QUEUE_SIZE, port_occ_pct, dir_entries, dir_full ? 1 : 0, g_dbg_dir_full_streak[gfd],
              g_switch_egress_port_full_count[gfd]);
 
-      // fmt::print("    CPU Share:");
-      // for (std::size_t cpu = 0; cpu < NUM_CPUS; ++cpu) {
-      //   const double share = (port_occ == 0) ? 0.0 : (100.0 * static_cast<double>(port_cpu_share[cpu]) / static_cast<double>(port_occ));
-      //   fmt::print(" cpu{}={:.1f}%({})", cpu, share, port_cpu_share[cpu]);
-      // }
-      // fmt::print("\n");
     }
 
     fmt::print(" Total DRAM Accesses: {}\n", total_dram_access);
@@ -1605,12 +1584,6 @@ void MEMORY_CONTROLLER::initiate_requests()
       }
       per_cpu_port_lines += "\n";
 
-      // fmt::print("    CPU Share:");
-      // for (std::size_t cpu = 0; cpu < NUM_CPUS; ++cpu) {
-      //   const double share = (port_occ == 0) ? 0.0 : (100.0 * static_cast<double>(port_cpu_share[cpu]) / static_cast<double>(port_occ));
-      //   fmt::print(" cpu{}={:.1f}%({})", cpu, share, port_cpu_share[cpu]);
-      // }
-      // fmt::print("\n");
     }
 
     fmt::print("  EGRESS_Q PER_PORT:\n");
@@ -1862,60 +1835,23 @@ uint32_t MEMORY_CONTROLLER::dram_get_channel(uint64_t address, uint32_t cpu)
 #endif
 
 #ifdef SWITCH_MULTI_TENANT_PROFILE
-// #if DRAM_CHANNELS > 21
-  // if (noncoh) {
-  //   // N: ch2 twice, then ch1 once -> 2:1 split (ch2:ch1)
-  //   const uint64_t idx = (n_rr++) % 3u;
-  //   channel = (idx < 2u) ? 2u : 1u;
-  // } else {
-  //   // C: ch0 twice, then ch1 once -> 2:1 split (ch0:ch1)
-  //   const uint64_t idx = (c_rr++) % 3u;
-  //   channel = (idx < 2u) ? 0u : 1u;
-  // }
 
   if (noncoh) {
     static uint64_t n_to_ch1_rr = 0;
     const uint64_t idx = (n_to_ch1_rr++) % 5u;
-    // channel = (idx == 0u) ? 1u : 2u;
     channel = (idx == 0u) ? 1u : get_dram_channel_id(address);
   } else {
     static uint64_t c_to_ch1_rr = 0;
     const uint64_t idx = (c_to_ch1_rr++) % 5u;
-    // channel = (idx == 0u) ? 1u : 0u;
     channel = (idx == 0u) ? 1u : get_dram_channel_id(address);
   }
 
-  // if (noncoh) {
-  //   channel = 2u;
-  // } else {
-  //       channel = 0u;
-
-  // }
-
-
-// #else
-//   // Keep experiment runnable even when channel 21 does not exist.
-//   static uint64_t c_rr = 0;
-//   static uint64_t n_rr = 0;
-//   if (noncoh) {
-//     uint32_t n_major = (DRAM_CHANNELS > 2) ? 2u : ((DRAM_CHANNELS > 1) ? 1u : 0u);
-//     uint32_t n_minor = (DRAM_CHANNELS > 1) ? 1u : 0u;
-//     const uint64_t idx = (n_rr++) % 3u;
-//     channel = (idx < 2u) ? n_major : n_minor;
-//   } else {
-//     uint32_t c0 = 0u;
-//     uint32_t c1 = (DRAM_CHANNELS > 1) ? 1u : 0u;
-//     const uint64_t idx = (c_rr++) % 3u;
-//     channel = (idx < 2u) ? c0 : c1;
-//   }
-// #endif
 #endif
 
 #ifdef SWITCH_MULTI_TENANT_DEBUG
   static int routing_cn_debug_budget = 50000;
   if (routing_cn_debug_budget > 0) {
     --routing_cn_debug_budget;
-    // fmt::print("[SWITCH-ROUTING-CN] gcyc={} addr={:#x} class={} -> ch={}\n", global_sim_cycle, address,
     //            noncoh ? "N" : "C", channel);
   }
 #endif
@@ -1924,21 +1860,17 @@ uint32_t MEMORY_CONTROLLER::dram_get_channel(uint64_t address, uint32_t cpu)
 
   if (!warmup) {
     if (cpu < NUM_CPUS) {
-      // fmt::print("[SWITCH_ROUTING_TRACE] cyc={} cpu={} addr={:#x} -> ch={}\n", global_sim_cycle, cpu, address, channel);
     } else {
-      // fmt::print("[SWITCH_ROUTING_TRACE] cyc={} cpu=SYS(raw={}) addr={:#x} -> ch={}\n", global_sim_cycle, cpu, address, channel);
     }
   }
 #endif
 
-  // ✅ 접근 카운트 증가
   tracking_table[channel].access_count++;
-  total_dram_access++; // ✅ 전체 DRAM 접근 수 증가
+  total_dram_access++;
 #if defined(FSCALE_DIRECTORY_EVALUATION)
 
   static uint64_t last_debug_cycle = 0;
 
-  // ✅ 주기적으로 출력 (선택)
   if (global_sim_cycle >= last_debug_cycle + DEBUG_PRINT_INTERVAL) {
     last_debug_cycle = global_sim_cycle;
 

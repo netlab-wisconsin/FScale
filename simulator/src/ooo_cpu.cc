@@ -31,10 +31,10 @@
 #include <fmt/core.h>
 #include <fmt/ranges.h>
 
-std::vector<uint64_t> g_cpu_instr_count(NUM_CPUS, 0);  // 각 CPU 별 instruction count 저장
+std::vector<uint64_t> g_cpu_instr_count(NUM_CPUS, 0);
 
-uint64_t global_num_retired = 0;              // ✅ 변수 정의 (중요)
-constexpr uint64_t STALL_CYCLE_LIMIT = 40000; // 1만 사이클 이상 대기하면 강제 해소
+uint64_t global_num_retired = 0;
+constexpr uint64_t STALL_CYCLE_LIMIT = 40000;
 #ifdef MIX_TRACE_CLASSIFY_DEBUG
 extern uint64_t global_sim_cycle;
 static uint64_t n_issue_order = 0;
@@ -45,13 +45,9 @@ std::chrono::seconds elapsed_time();
 
 long O3_CPU::operate()
 {
-  g_cpu_instr_count[cpu] = sim_instr();  // 매 cycle or retire마다 업데이트
+  g_cpu_instr_count[cpu] = sim_instr();
 
-  
   long progress{0};
-
-  //  check_LQ_timeout();  // 오래된 LQ 요청 해소
-  // check_SQ_timeout();  // 오래된 SQ 요청 해소
 
   progress += retire_rob();                    // retire
   progress += complete_inflight_instruction(); // finalize execution
@@ -79,7 +75,6 @@ long O3_CPU::operate()
     fmt::print("Heartbeat CPU {} instructions: {} cycles: {} heartbeat IPC: {:.4g} cumulative IPC: {:.4g} (Simulation time: {:%H hr %M min %S sec})\n", cpu,
                num_retired, current_cycle, heartbeat_instr / heartbeat_cycle, phase_instr / phase_cycle, elapsed_time());
     next_print_instruction += STAT_PRINTING_PERIOD;
-    // 10000000 천만당 1회 print instruction 마다.
     last_heartbeat_instr = num_retired;
     last_heartbeat_cycle = current_cycle;
   }
@@ -165,12 +160,6 @@ void do_stack_pointer_folding(ooo_model_instr& arch_instr)
 bool O3_CPU::do_predict_branch(ooo_model_instr& arch_instr)
 {
   bool stop_fetch = false;
-
-  // // Debug: Branch Instruction 처리 추적
-  // if (arch_instr.is_branch) {
-  //   fmt::print("[BRANCH] CPU {} | Branch Detected - IP: {:#x} | Taken: {} | Target: {:#x}\n",
-  //              cpu, arch_instr.ip, arch_instr.branch_taken, arch_instr.branch_target);
-  // }
 
   // handle branch prediction for all instructions as at this point we do not know if the instruction is a branch
   sim_stats.total_branch_types[arch_instr.branch_type]++;
@@ -287,9 +276,6 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
   fetch_packet.ip = begin->ip;
   fetch_packet.instr_depend_on_me = {begin, end};
 
-  //  fmt::print("[IFETCH] {} instr_id: {} ip: {:#x} dependents: {} event_cycle: {}\n", __func__, begin->instr_id, begin->ip,
-  //    std::size(fetch_packet.instr_depend_on_me), begin->event_cycle);
-
   if constexpr (champsim::debug_print) {
     fmt::print("[IFETCH] {} instr_id: {} ip: {:#x} dependents: {} event_cycle: {}\n", __func__, begin->instr_id, begin->ip,
                std::size(fetch_packet.instr_depend_on_me), begin->event_cycle);
@@ -339,7 +325,6 @@ long O3_CPU::decode_instruction()
 
     // Add to dispatch
     db_entry.event_cycle = this->current_cycle + (this->warmup ? 0 : this->DISPATCH_LATENCY);
-    //  db_entry.event_cycle = this->current_cycle + (this->warmup ? 1 : this->DISPATCH_LATENCY);
   });
 
   std::move(window_begin, window_end, std::back_inserter(DISPATCH_BUFFER));
@@ -409,7 +394,6 @@ void O3_CPU::do_scheduling(ooo_model_instr& instr)
 
   instr.scheduled = COMPLETED;
   instr.event_cycle = current_cycle + (warmup ? 0 : SCHEDULING_LATENCY);
-  //  instr.event_cycle = current_cycle + (warmup ? 1 : SCHEDULING_LATENCY);
 }
 
 long O3_CPU::execute_instruction()
@@ -429,19 +413,16 @@ void O3_CPU::do_execution(ooo_model_instr& rob_entry)
 {
   rob_entry.executed = INFLIGHT;
   rob_entry.event_cycle = current_cycle + (warmup ? 0 : EXEC_LATENCY);
-  //  rob_entry.event_cycle = current_cycle + (warmup ? 1 : EXEC_LATENCY);
 
   // Mark LQ entries as ready to translate
   for (auto& lq_entry : LQ)
     if (lq_entry.has_value() && lq_entry->instr_id == rob_entry.instr_id)
-      //  lq_entry->event_cycle = current_cycle + (warmup ? 1 : EXEC_LATENCY);
       lq_entry->event_cycle = current_cycle + (warmup ? 0 : EXEC_LATENCY);
 
   // Mark SQ entries as ready to translate
   for (auto& sq_entry : SQ)
     if (sq_entry.instr_id == rob_entry.instr_id)
       sq_entry.event_cycle = current_cycle + (warmup ? 0 : EXEC_LATENCY);
-  //  sq_entry.event_cycle = current_cycle + (warmup ? 1 : EXEC_LATENCY);
 
   if constexpr (champsim::debug_print) {
     fmt::print("[ROB] {} instr_id: {} event_cycle: {}\n", __func__, rob_entry.instr_id, rob_entry.event_cycle);
@@ -455,20 +436,6 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
     auto q_entry = std::find_if_not(std::begin(LQ), std::end(LQ), [](const auto& lq_entry) { return lq_entry.has_value(); });
     assert(q_entry != std::end(LQ));
     q_entry->emplace(instr.instr_id, smem, instr.ip, instr.asid, instr.p_address_hook); // add it to the load queue
-    // q_entry->p_address_hook = instr.p_address_hook;  // ✅ 여기서 p_address_hook 값 추가!
-    // fmt::print("[DEBUG] LSQ_ENTRY created - instr_id: {}, virtual_address: {:#x}, ip: {:#x}, asid: [{}, {}], p_address_hook: {:#x}\n",
-    //   instr.instr_id, smem, instr.ip, instr.asid[0], instr.asid[1], instr.p_address_hook);
-    //   if (q_entry->has_value()) {
-    //     fmt::print("[DEBUG] q_entry populated - instr_id: {}, virtual_address: {:#x}, ip: {:#x}, asid: [{}, {}], p_address_hook: {:#x}\n",
-    //                q_entry->value().instr_id,
-    //                q_entry->value().virtual_address,
-    //                q_entry->value().ip,
-    //                q_entry->value().asid[0],
-    //                q_entry->value().asid[1],
-    //                q_entry->value().p_address_hook);
-    // } else {
-    //     fmt::print("[ERROR] q_entry is empty after emplace!\n");
-    // }
 
     // Check for forwarding
     auto sq_it = std::max_element(std::begin(SQ), std::end(SQ), [smem](const auto& lhs, const auto& rhs) {
@@ -539,7 +506,6 @@ long O3_CPU::operate_lsq()
   }
 
   return (SQ_WIDTH - store_bw) + (LQ_WIDTH - load_bw);
-  // return (LQ_WIDTH - load_bw);
 }
 
 void O3_CPU::do_finish_store(const LSQ_ENTRY& sq_entry)
@@ -563,8 +529,6 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   data_packet.instr_id = sq_entry.instr_id;
   data_packet.ip = sq_entry.ip;
 
-  //  fmt::print("[SQ] {} instr_id: {} vaddr: {:x}\n", __func__, data_packet.instr_id, data_packet.v_address);
-
   if constexpr (champsim::debug_print) {
     fmt::print("[SQ] {} instr_id: {} vaddr: {:x}\n", __func__, data_packet.instr_id, data_packet.v_address);
   }
@@ -576,7 +540,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
         (sq_entry.p_address_hook >= MIX_TRACE_NONCOH_ADDR_START && sq_entry.p_address_hook <= MIX_TRACE_NONCOH_ADDR_END) ? "N" : "C";
     const uint64_t n_ord = (success && cn_class[0] == 'N') ? (++n_issue_order) : 0;
     const uint64_t c_ord = (success && cn_class[0] == 'C') ? (++c_issue_order) : 0;
-    // MIX-ISSUE 로그는 끄고, 클래스별 issue 순서 카운터만 유지한다.
+    // Track issue order separately for coherent and non-coherent requests.
     (void)cn_class;
     (void)n_ord;
     (void)c_ord;
@@ -604,10 +568,6 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   data_packet.ip = lq_entry.ip;
   data_packet.p_address_hook = lq_entry.p_address_hook;
 
-  // // ✅ 디버그 출력 추가
-  // fmt::print("[EXECUTE_LOAD] instr_id: {} | v_address: {:#x} | p_address_hook: {:#x} | ip: {:#x}\n",
-  //   data_packet.instr_id, data_packet.v_address, data_packet.p_address_hook, data_packet.ip);
-
   if constexpr (champsim::debug_print) {
     fmt::print("[LQ] {} instr_id: {} vaddr: {:#x}\n", __func__, data_packet.instr_id, data_packet.v_address);
   }
@@ -619,7 +579,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
         (lq_entry.p_address_hook >= MIX_TRACE_NONCOH_ADDR_START && lq_entry.p_address_hook <= MIX_TRACE_NONCOH_ADDR_END) ? "N" : "C";
     const uint64_t n_ord = (success && cn_class[0] == 'N') ? (++n_issue_order) : 0;
     const uint64_t c_ord = (success && cn_class[0] == 'C') ? (++c_issue_order) : 0;
-    // MIX-ISSUE 로그는 끄고, 클래스별 issue 순서 카운터만 유지한다.
+    // Track issue order separately for coherent and non-coherent requests.
     (void)cn_class;
     (void)n_ord;
     (void)c_ord;
@@ -728,24 +688,13 @@ long O3_CPU::handle_memory_return()
 long O3_CPU::retire_rob()
 {
 
-  // constexpr uint64_t DEADLOCK_CYCLE = 5000000;
-
-  // constexpr uint64_t DEADLOCK_CYCLE = 2500; // 700 ns
-  // constexpr uint64_t DEADLOCK_CYCLE = 2;
-
   // auto [retire_begin, retire_end] = champsim::get_span_p(std::cbegin(ROB), std::cend(ROB), RETIRE_WIDTH, [](const auto& x) { return x.executed == COMPLETED;
-  // });
   auto [retire_begin, retire_end] = champsim::get_span_p(std::cbegin(ROB), std::cend(ROB), RETIRE_WIDTH, [&](const auto& x) {
     if (x.executed == COMPLETED) {
-      // fmt::print("[NORMAL_RETIRE] CPU: {} instr_id: {} event_cycle: {} current_cycle: {} -> retired\n",
-      //  cpu, x.instr_id, x.event_cycle, current_cycle);
       return true;
     }
     if ((x.executed == 1) && (current_cycle - x.event_cycle > DEADLOCK_CYCLE)) {
-      // fmt::print("[FORCED_RETIRE] CPU: {} instr_id: {} event_cycle: {} current_cycle: {} DEADLOCK_CYCLE: {} -> executed: COMPLETED (deadlock cycle exceeded)\n",
-                //  cpu, x.instr_id, x.event_cycle, current_cycle, DEADLOCK_CYCLE);
 
-      // 🔥 Destination Register Dependency 제거 🔥
       for (auto dreg : x.destination_registers) {
         auto begin = std::begin(reg_producers[dreg]);
         auto end = std::end(reg_producers[dreg]);
@@ -756,26 +705,22 @@ long O3_CPU::retire_rob()
         }
       }
 
-      // 🔥 Dependent 명령어들의 `num_reg_dependent` 감소 및 스케줄링 🔥
+      // Schedule a dependent instruction when its last register dependency clears.
       auto& dependents = const_cast<std::vector<std::reference_wrapper<ooo_model_instr>>&>(x.registers_instrs_depend_on_me);
 
       for (auto it = dependents.begin(); it != dependents.end();) {
         ooo_model_instr& dependent = it->get();
 
-        // 🔥 Segfault 방지: 유효한 명령어인지 체크
+        // Skip dependency records that no longer refer to a valid instruction.
         if (dependent.instr_id == 0) {
-          // fmt::print("[WARNING] Skipping invalid dependent entry\n");
           it = dependents.erase(it);
           continue;
         }
 
         if (dependent.num_reg_dependent > 0) {
           dependent.num_reg_dependent--;
-          // fmt::print("[DEPENDENCY_CLEARED] instr_id: {} -> num_reg_dependent: {} (was waiting for {})\n", dependent.instr_id, dependent.num_reg_dependent,
-                    //  x.instr_id);
 
           if (dependent.num_reg_dependent == 0) {
-            // fmt::print("[READY_TO_SCHEDULE] instr_id: {} is now scheduled\n", dependent.instr_id);
             dependent.scheduled = COMPLETED;
           }
         }
@@ -783,10 +728,9 @@ long O3_CPU::retire_rob()
         ++it;
       }
 
-      // 🔥 LQ에서도 같은 instr_id 제거 🔥
+      // Remove the retired instruction's entries from the load queue.
       for (auto& lq_entry : LQ) {
         if (lq_entry.has_value() && lq_entry->instr_id == x.instr_id) {
-          // fmt::print("[LQ] Removing instr_id: {} from LQ (event_cycle > current_cycle)\n", lq_entry->instr_id);
           lq_entry.reset();
         }
       }
@@ -805,12 +749,10 @@ long O3_CPU::retire_rob()
   if constexpr (champsim::debug_print) {
     std::for_each(retire_begin, retire_end, [](const auto& x) { fmt::print("[ROB] retire_rob instr_id: {} is retired\n", x.instr_id); });
   }
-  // std::for_each(retire_begin, retire_end, [](const auto& x) { fmt::print("[ROB] retire_rob instr_id: {} is retired\n", x.instr_id);});
 
   auto retire_count = std::distance(retire_begin, retire_end);
   num_retired += retire_count;
-  global_num_retired += retire_count; // ✅ 전역 변수 업데이트 추가
-                                      // fmt::print("[DEBUG] global_num_retired updated: {}\n", global_num_retired);  // ✅ 디버그용 출력
+  global_num_retired += retire_count;
 
 #ifdef MIX_TRACE_CLASSIFY_DEBUG
   static uint64_t n_commit_order = 0;
@@ -842,14 +784,6 @@ long O3_CPU::retire_rob()
     }
   }
 #endif
-
-  //  int idx = 0;
-  //         for (const auto& entry : ROB) {
-  //             fmt::print("[cpu{}_ROB] entry: {:3} instr_id: {} fetched: {} scheduled: {} executed: {} num_reg_dependent: {} num_mem_ops: {} event_cycle: {}
-  //             current_cycle: {}\n",
-  //                 cpu, idx++, entry.instr_id, +entry.fetched, +entry.scheduled, +entry.executed,
-  //                 +entry.num_reg_dependent, entry.num_mem_ops() - entry.completed_mem_ops, entry.event_cycle,current_cycle);
-  //         }
 
   ROB.erase(retire_begin, retire_end);
 
@@ -917,16 +851,9 @@ void LSQ_ENTRY::finish(std::deque<ooo_model_instr>::iterator begin, std::deque<o
 bool CacheBus::issue_read(request_type data_packet)
 {
   data_packet.address = data_packet.v_address;
-  // data_packet.address = data_packet.p_address_hook; //by_mj error occurs
   data_packet.is_translated = false;
   data_packet.cpu = cpu;
   data_packet.type = access_type::LOAD;
-
-  // fmt::print("[DEBUG_minjae] CPU {} issuing to lower_level: {} (address: {})\n", cpu, typeid(*lower_level).name(), static_cast<void*>(lower_level));
-  // ✅ 디버그 출력: 가상 주소, 물리 주소 (p_address_hook), CPU ID, 요청 타입
-  // fmt::print("[DEBUG] CacheBus::issue_read | CPU: {} | v_addr: {:#x} | addr: {:#x} | p_addr_hook: {:#x} | type: {} \n",
-  //   data_packet.cpu, data_packet.v_address, data_packet.address, data_packet.p_address_hook,
-  //   access_type_names.at(champsim::to_underlying(data_packet.type)));
 
   return lower_level->add_rq(data_packet);
 }
@@ -939,53 +866,5 @@ bool CacheBus::issue_write(request_type data_packet)
   data_packet.type = access_type::WRITE;
   data_packet.response_requested = false;
 
-  // fmt::print("[DEBUG] CacheBus::issue_write | CPU: {} | v_addr: {:#x} | addr: {:#x} | p_addr_hook: {:#x} | type: {} \n",
-  //   data_packet.cpu, data_packet.v_address, data_packet.address, data_packet.p_address_hook,
-  //   access_type_names.at(champsim::to_underlying(data_packet.type)));
-
   return lower_level->add_wq(data_packet);
-  // return true;
 }
-
-//  void O3_CPU::check_LQ_timeout() {
-//   for (auto& entry : LQ) {
-//       if (!entry.has_value()) continue;
-//       auto& lq_entry = entry.value();
-
-//       // 🚨 LQ가 0이지만 ROB에 해당 instr_id가 남아있는지 확인
-//       bool instr_in_rob = std::any_of(ROB.begin(), ROB.end(),
-//           [&](const ooo_model_instr& rob_instr) { return rob_instr.instr_id == lq_entry.instr_id; });
-
-//       if (lq_entry.event_cycle == 0) {
-//           // fmt::print("[ERROR] LQ entry has event_cycle=0 | instr_id: {} | address: {:#x} | Skipping timeout check!\n",
-//               // lq_entry.instr_id, lq_entry.virtual_address);
-//           continue;  // 🚨 강제 초기화 방지
-//       }
-
-//       if (!instr_in_rob && lq_entry.event_cycle + STALL_CYCLE_LIMIT < current_cycle) {
-//           fmt::print("[DEBUG_LQ_TIMEOUT] Removing stalled LQ entry | instr_id: {} | address: {:#x} | event_cycle: {}\n",
-//               lq_entry.instr_id, lq_entry.virtual_address, lq_entry.event_cycle);
-//           entry.reset();
-//       }
-//   }
-// }
-
-// void O3_CPU::check_SQ_timeout() {
-//   for (auto& sq_entry : SQ) {
-//       // 🚨 SQ가 0이지만 ROB에 해당 instr_id가 남아있는지 확인
-//       bool instr_in_rob = std::any_of(ROB.begin(), ROB.end(),
-//           [&](const ooo_model_instr& rob_instr) { return rob_instr.instr_id == sq_entry.instr_id; });
-
-//       if (sq_entry.event_cycle == 0) {
-//           // fmt::print("[ERROR] SQ entry has event_cycle=0 | instr_id: {} | address: {:#x} | Skipping timeout check!\n",
-//               // sq_entry.instr_id, sq_entry.virtual_address);
-//           continue;  // 🚨 강제 초기화 방지
-//       }
-
-//       if (!instr_in_rob && sq_entry.event_cycle + STALL_CYCLE_LIMIT < current_cycle) {
-//           fmt::print("[DEBUG_SQ_TIMEOUT] Removing stalled SQ entry | instr_id: {} | address: {:#x} | event_cycle: {}\n",
-//               sq_entry.instr_id, sq_entry.virtual_address, sq_entry.event_cycle);
-//           sq_entry.fetch_issued = false;
-//       }
-//   }
-// }

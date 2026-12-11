@@ -98,7 +98,6 @@ std::pair<uint64_t, uint64_t> VirtualMemory::va_to_pa(uint32_t cpu_num, uint64_t
 #ifdef ARASHI_EXTENSION
   return {paddr, fault ? arashi_minor_fault : 0};
 #else
-  //  return {0xfffffff, fault ? minor_fault_penalty : 0};
   return {paddr, fault ? minor_fault_penalty : 0};
 #endif
 }
@@ -130,5 +129,4 @@ std::pair<uint64_t, uint64_t> VirtualMemory::get_pte_pa(uint32_t cpu_num, uint64
   }
 
   return {paddr, fault ? minor_fault_penalty : 0};
-  //  return {0xfffffff, fault ? minor_fault_penalty : 0};
 }

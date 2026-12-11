@@ -62,9 +62,6 @@
    fwd_mshr.p_address_hook = handle_pkt.p_address_hook;
    if (handle_pkt.response_requested)
      fwd_mshr.to_return = {&ul->returned};
- 
-    //  fmt::print("[{}] {} address: {:#x} v_address: {:#x} p_address_hook: {:#x} translation_level: {}\n", NAME, __func__, fwd_mshr.address, fwd_mshr.v_address,
-    //   fwd_mshr.p_address_hook, walk_init.level);
 
    if constexpr (champsim::debug_print) {
      fmt::print("[{}] {} address: {:#x} v_address: {:#x} pt_page_offset: {} translation_level: {}\n", NAME, __func__, fwd_mshr.address, fwd_mshr.v_address,
@@ -90,11 +87,6 @@
    fwd_mshr.p_address_hook = fill_mshr.p_address_hook;
    fwd_mshr.translation_level = fill_mshr.translation_level - 1;
    fwd_mshr.event_cycle = std::numeric_limits<uint64_t>::max();
- 
-
-  //  fmt::print("[{}] {} address: {:#x} v_address: {:#x} p_address_hook: {:#x}\n", NAME, __func__, fwd_mshr.address, fwd_mshr.v_address,
-  //   fwd_mshr.p_address_hook);
-
 
    return step_translation(fwd_mshr);
  }
@@ -111,11 +103,6 @@
    packet.asid[1] = source.asid[1];
    packet.is_translated = true;
    packet.type = access_type::TRANSLATION;
- 
-
-  //  fmt::print("[{}] {} address: {:#x} v_address: {:#x} p_address_hook: {:#x}\n", NAME, __func__, packet.address, packet.v_address,
-  //   packet.p_address_hook);
-
 
    bool success = lower_level->add_rq(packet);
  
@@ -184,11 +171,7 @@
    auto finish_step = [this](auto& mshr_entry) {
      uint64_t penalty;
      std::tie(mshr_entry.data, penalty) = this->vmem->get_pte_pa(mshr_entry.cpu, mshr_entry.v_address, mshr_entry.translation_level);
-    //  mshr_entry.event_cycle = this->current_cycle + (this->warmup ? 0 : penalty + HIT_LATENCY);
      mshr_entry.event_cycle = this->current_cycle + (this->warmup ? 1 : penalty + HIT_LATENCY);
-     
-    //  fmt::print("[{}] finish_packet address: {:#x} v_address: {:#x} p_address_hook: {:#x}\n", NAME, mshr_entry.address, mshr_entry.v_address,
-      // mshr_entry.p_address_hook);
 
      if constexpr (champsim::debug_print) {
        fmt::print("[{}] finish_packet address: {:#x} v_address: {:#x} data: {:#x} translation_level: {}\n", NAME, mshr_entry.address, mshr_entry.v_address,
@@ -199,7 +182,6 @@
    auto finish_last_step = [this](auto& mshr_entry) {
      uint64_t penalty;
      std::tie(mshr_entry.data, penalty) = this->vmem->va_to_pa(mshr_entry.cpu, mshr_entry.v_address);
-    //  mshr_entry.event_cycle = this->current_cycle + (this->warmup ? 0 : penalty + HIT_LATENCY);
      mshr_entry.event_cycle = this->current_cycle + (this->warmup ? 1 : penalty + HIT_LATENCY);
  
      if constexpr (champsim::debug_print) {
@@ -240,4 +222,3 @@
    });
  }
  // LCOV_EXCL_STOP
- 

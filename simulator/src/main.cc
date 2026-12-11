@@ -32,10 +32,6 @@
 #include <CLI/CLI.hpp>
 #include <fmt/core.h>
 
-// extern uint64_t global_sim_cycle;   // by_mj
-
-// ✅ Switch access count 전역 변수 정의
-
 namespace champsim
 {
 std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces);
@@ -83,10 +79,7 @@ int main(int argc, char** argv)
 #endif
   fmt::print("[EGRESS_QUEUE] SWITCH_EGRESS_QUEUE_SIZE={}\n", SWITCH_EGRESS_QUEUE_SIZE_CONFIG);
 #endif
-  
-  
-  
-  // Start time stamp by mj
+
   auto start_time = std::chrono::steady_clock::now();
 
   champsim::configured::generated_environment gen_environment{};
@@ -273,7 +266,7 @@ int main(int argc, char** argv)
   fmt::print("NUM_CPUS: {}\n", NUM_CPUS);
   fmt::print("TABLE_ENTRY_SIZE: {} bits\n", TABLE_ENTRY_SIZE);
   fmt::print("TABLE_SIZE_MB_Per_GFD: {} MB\n", TABLE_SIZE_MB_Per_GFD);
-  // TABLE_ENTRY_COUNT 용량 계산 (250406 entries = 46MB 기준)
+  // Use the legacy reference of 250,406 entries per 46 MB for the display.
   double table_size_ratio = (double)TABLE_ENTRY_COUNT / 250406.0;
   double table_size_mb = 46.0 * table_size_ratio;
   if (table_size_mb >= 1.0) {
@@ -323,7 +316,7 @@ int main(int argc, char** argv)
 
   #ifdef SWITCH_DRAMSIM_MODE
   fmt::print("SWITCH_DRAMSIM_MODE: {}\n", true);
-  // 250406 entries = 46MB 기준으로 계산
+  // Use the same legacy capacity reference for the switch directory display.
   double size_ratio = (double)SWITCH_DIRECTORY_SIZE / DRAM_CHANNELS / 250406.0;
   double total_size_mb = 46.0 * size_ratio;
   
@@ -459,7 +452,6 @@ int main(int argc, char** argv)
   fmt::print("OPERATION_INTENSITY_PROFILING_MODE: {}\n", false);
 #endif
 
-//260316 for figure 4
 #ifdef SCENARIO_PROFILE
   fmt::print("SCENARIO_PROFILE: {}\n", true);
   fmt::print("  -> Tracking Scenario Profile for figure 4. with multi sharers\n");
@@ -537,13 +529,7 @@ int main(int argc, char** argv)
 
   fmt::print("=============================\n\n");
 
-  // if(global_sim_cycle % 100000 == 0){
-  //   for (int i = 0; i < occupancy_vec.size(); ++i) {
-  //       fmt::print("Channel {} occupancy: {:.2f}%\n", i, occupancy_vec[i]);
-  //   }
-  // }
-
-  // ========== [FALSE SHARING] Initialize LLC pointers ==========
+  // FALSE SHARING: Initialize LLC pointers
   extern std::vector<CACHE*> g_llc_caches;
   g_llc_caches.clear();
 #ifdef MSHR_PRESSURE_DEBUG
@@ -575,7 +561,6 @@ int main(int argc, char** argv)
   fmt::print("[MSHR_PRESSURE_INIT] Found {} L1I, {} L1D, {} L2C caches\n", 
              g_l1i_caches.size(), g_l1d_caches.size(), g_l2c_caches.size());
 #endif
-  // ================================================================
 
   auto phase_stats = champsim::main(gen_environment, phases, traces);
 
@@ -616,7 +601,7 @@ int main(int argc, char** argv)
   fmt::print("\n=====Simulation Time: {:02d}day {:02d}hours {:02d}min {:02d}sec=====\n", days, hours, minutes, seconds);
 
 #if defined(NOISY_WITH_PENALTY) || defined(NOISY_WITH_FULL_PREDICTION)
-  // ========== [NOISY] Global Statistics ==========
+  // NOISY: Global Statistics
   extern uint64_t global_queue_full_stall_count;
   extern uint64_t global_noisy_dir_erase;
   extern uint64_t global_noisy_dir_erase_candidate_zero;
@@ -662,7 +647,7 @@ int main(int argc, char** argv)
 #endif
 
 #ifdef MSHR_PRESSURE_DEBUG
-  // ========== [MSHR_PRESSURE_DEBUG] Final Statistics ==========
+  // MSHR_PRESSURE_DEBUG: Final Statistics
   extern uint64_t global_mshr_full_count_LLC_0, global_mshr_full_count_LLC_1, global_mshr_full_count_LLC_2, global_mshr_full_count_LLC_3;
   extern uint64_t global_mshr_full_count_L2C_0, global_mshr_full_count_L2C_1, global_mshr_full_count_L2C_2, global_mshr_full_count_L2C_3, global_mshr_full_count_L2C_4, global_mshr_full_count_L2C_5;
   extern uint64_t global_mshr_full_count_L1D_0, global_mshr_full_count_L1D_1, global_mshr_full_count_L1D_2, global_mshr_full_count_L1D_3, global_mshr_full_count_L1D_4, global_mshr_full_count_L1D_5;

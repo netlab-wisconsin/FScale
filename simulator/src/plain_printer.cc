@@ -51,18 +51,11 @@ void champsim::plain_printer::print(O3_CPU::stats_type stats)
 
   fmt::print(stream, "\n{} cumulative IPC: {:.4g} instructions: {} cycles: {}\n", stats.name, std::ceil(stats.instrs()) / std::ceil(stats.cycles()),
              stats.instrs(), stats.cycles());
-  // fmt::print(stream, "{} Branch Prediction Accuracy: {:.4g}% MPKI: {:.4g} Average ROB Occupancy at Mispredict: {:.4g}\n", stats.name,
-  //            (100.0 * std::ceil(total_branch - total_mispredictions)) / total_branch, (1000.0 * total_mispredictions) / std::ceil(stats.instrs()),
-  //            std::ceil(stats.total_rob_occupancy_at_branch_mispredict) / total_mispredictions);
 
   std::vector<double> mpkis;
   std::transform(std::begin(stats.branch_type_misses), std::end(stats.branch_type_misses), std::back_inserter(mpkis),
                  [instrs = stats.instrs()](auto x) { return 1000.0 * std::ceil(x) / std::ceil(instrs); });
 
-  // fmt::print(stream, "Branch type MPKI\n");
-  // for (auto [str, idx] : types)
-  //   fmt::print(stream, "{}: {:.3}\n", str, mpkis[idx]);
-  // fmt::print(stream, "\n");
 }
 
 void champsim::plain_printer::print(CACHE::stats_type stats)
@@ -74,11 +67,6 @@ void champsim::plain_printer::print(CACHE::stats_type stats)
 
   }};
 
-  // constexpr std::array<std::pair<std::string_view, std::size_t>, 5> types{
-  //       {std::pair{"LOAD", champsim::to_underlying(access_type::LOAD)}, std::pair{"RFO", champsim::to_underlying(access_type::RFO)},
-  //        std::pair{"PREFETCH", champsim::to_underlying(access_type::PREFETCH)}, std::pair{"WRITE", champsim::to_underlying(access_type::WRITE)},
-  //        std::pair{"TRANSLATION", champsim::to_underlying(access_type::TRANSLATION)}}};
-
   for (std::size_t cpu = 0; cpu < NUM_CPUS; ++cpu) {
     uint64_t TOTAL_HIT = 0, TOTAL_MISS = 0;
     for (const auto& type : types) {
@@ -88,12 +76,6 @@ void champsim::plain_printer::print(CACHE::stats_type stats)
 
     if (TOTAL_HIT + TOTAL_MISS == 0)
       continue;
-
-    // fmt::print(stream, "{} TOTAL        ACCESS: {:10d} HIT: {:10d} MISS: {:10d}\n", stats.name, TOTAL_HIT + TOTAL_MISS, TOTAL_HIT, TOTAL_MISS);
-    // for (const auto& type : types) {
-    //   fmt::print(stream, "{} {:<12s} ACCESS: {:10d} HIT: {:10d} MISS: {:10d}\n", stats.name, type.first,
-    //              stats.hits[type.second][cpu] + stats.misses[type.second][cpu], stats.hits[type.second][cpu], stats.misses[type.second][cpu]);
-    // }
 
     fmt::print(stream, "{} TOTAL        ACCESS: {:10d} HIT: {:10d} MISS: {:10d} HIT RATE: {:.2f}%\n", stats.name, TOTAL_HIT + TOTAL_MISS, TOTAL_HIT, TOTAL_MISS,
                (TOTAL_HIT + TOTAL_MISS > 0) ? (100.0 * TOTAL_HIT / (TOTAL_HIT + TOTAL_MISS)) : 0.0);
@@ -105,9 +87,6 @@ void champsim::plain_printer::print(CACHE::stats_type stats)
       fmt::print(stream, "{} {:<12s} ACCESS: {:10d} HIT: {:10d} MISS: {:10d} HIT RATE: {:.2f}%\n", stats.name, type.first,
                  stats.hits[type.second][cpu] + stats.misses[type.second][cpu], stats.hits[type.second][cpu], stats.misses[type.second][cpu], hit_rate);
     }
-
-    // fmt::print(stream, "{} PREFETCH REQUESTED: {:10} ISSUED: {:10} USEFUL: {:10} USELESS: {:10}\n", stats.name, stats.pf_requested, stats.pf_issued,
-    //            stats.pf_useful, stats.pf_useless);
 
     fmt::print(stream, "{} AVERAGE MISS LATENCY: {:.4g} cycles\n", stats.name, stats.avg_miss_latency);
   }
@@ -176,14 +155,6 @@ void champsim::plain_printer::print(champsim::phase_stats& stats)
     for (const auto& stat : stats.sim_cache_stats)
       print(stat);
   }
-
-  // fmt::print(stream, "\nRegion of Interest Statistics\n");
-
-  // for (const auto& stat : stats.roi_cpu_stats)
-  //   print(stat);
-
-  // for (const auto& stat : stats.roi_cache_stats)
-  //   print(stat);
 
   fmt::print(stream, "\nDRAM Statistics\n");
   for (const auto& stat : stats.roi_dram_stats)
