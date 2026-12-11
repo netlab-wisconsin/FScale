@@ -1,8 +1,8 @@
 # FScale
 
-ChampSim artifact for *Understanding and Optimizing Scalability of Coherent CXL Memory Fabric*, NSDI 2027. This repository contains the FScale simulator and its configurable ChampSim builds.
+ChampSim artifact for *Understanding and Optimizing Scalability of Coherent CXL Memory Fabric*, NSDI 2027. This repository contains the FScale simulator, build configurations, and a tool for capturing application traces with virtual-to-physical address mappings.
 
-## Getting Started Instructions
+## Build the simulator
 
 Use x86-64 Linux, Python 3.8 or newer, and a C++17 GCC toolchain. The build also uses GNU Make and binutils. On Ubuntu, install the prerequisites with these commands.
 
@@ -35,24 +35,49 @@ The vcpkg triplet directory must contain `include/` and `lib/`. A build compiles
 | `switch-cache-off`, `switch-cache-on` | 4, 8, 16, 32, 64 |
 | `host-orchestration-baseline`, `cms-pifo` | 16 |
 
-### Run ChampSim
-
-Choose a build mode and the simulated core count. The build prints the path to the resulting executable.
+For example, build the four-core switch-cache baseline with this command.
 
 ```bash
-python3 build.py --mode switch-cache-off --cores 4   --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
+python3 build.py --mode switch-cache-off --cores 4 \
+  --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
 ```
 
-Set `CHAMPSIM` to the executable path and `TRACE_DIR` to a directory holding ChampSim input traces. Supply one trace per simulated core in core order.
+Each build directory under `build/` contains the simulator binary, effective JSON configuration, and compiler command log. Use `--build-root` to change the output directory.
+
+## Run the simulator
+
+Set `CHAMPSIM` to the executable path printed by the build. Supply one `.trace.xz` file per simulated core, in core order. For a quick check of a four-core build, use the included [BFS example](examples/bfs-g29.trace.xz) on all four cores.
 
 ```bash
-"$CHAMPSIM" "$TRACE_DIR/core-0.trace.xz" "$TRACE_DIR/core-1.trace.xz"   "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 10000
+CHAMPSIM=/path/to/build-output/bin/champsim
+TRACE="$PWD/examples/bfs-g29.trace.xz"
+"$CHAMPSIM" "$TRACE" "$TRACE" "$TRACE" "$TRACE" -w 0 -i 10000
 ```
 
-The FScale input record includes a physical-address field as defined in [trace_instruction.h](simulator/inc/trace_instruction.h).
+The example contains 20,000 instructions captured shortly after starting the [GAP Benchmark Suite](https://github.com/sbeamer/gapbs) with `OMP_NUM_THREADS=1 ./bfs -g 29`. The command uses a 10,000-instruction simulation limit and prints the region-of-interest statistics. To run your own workloads, replace the four trace arguments with the files assigned to the corresponding cores.
 
-## Detailed Instructions
+## Capture a trace from your application
 
-Build outputs are stored under `build/`. Each output directory contains the executable, effective JSON configuration, and compiler command log. Set `--build-root` to use a different output directory.
+Download and unpack [Intel Pin 3.31 for Linux](https://www.intel.com/content/www/us/en/developer/articles/tool/pin-a-binary-instrumentation-tool-downloads.html). Capture requires an x86-64 Linux host with 4 KiB base pages, permission to attach Pin to the target process, and `CAP_SYS_ADMIN` to read page frame numbers from [Linux pagemap](https://www.kernel.org/doc/html/latest/admin-guide/mm/pagemap.html). The capture helper uses `sudo` for the attach and pagemap reads.
 
-ChampSim and DRAMSim3 retain their [Apache 2.0](simulator/LICENSE) and [DRAMSim3](simulator/DRAMsim3/LICENSE) license notices. Included third-party headers retain their accompanying notices.
+```bash
+export PIN_ROOT=/path/to/unpacked/pin
+make -C tracing TARGET=intel64 obj-intel64/fscale_trace.so
+```
+
+Start the application and pass its PID to the capture helper. If the application is already running, use its existing PID.
+
+```bash
+./my_application &
+APP_PID=$!
+
+python3 tracing/capture.py "$APP_PID" my-app.trace.xz --instructions 20000
+```
+
+The helper samples `/proc/<pid>/pagemap` before attaching, at intervals during capture, and once more if the process is still running. It joins the latest observed mapping for each virtual page with the instruction stream recorded by Pin. Each [72-byte FScale record](simulator/inc/trace_instruction.h) has one physical-address field. The helper uses the first operand with a sampled mapping, checking source operands before destination operands. It reports the mapped fraction of memory instructions when it writes the compressed file. Instructions without a sampled mapping retain the unmapped value.
+
+Pin records thread 0 by default. Use `--thread` for another Pin thread ID, `--skip` to skip instructions on that thread after attaching, and `--snapshot-interval` to change the default one-second sampling interval. The tracer stops recording at the instruction limit, and Pin stays loaded until the application exits. Run a new application instance to capture again. For hosts that restrict attaching, see the [Intel Pin user guide](https://software.intel.com/sites/landingpage/pintool/docs/98869/Pin/doc/html/index.html#RESTRICTIONS).
+
+## Licenses
+
+The FScale tracing sources use the [Apache License 2.0](simulator/LICENSE). ChampSim and DRAMSim3 retain their [Apache 2.0](simulator/LICENSE) and [DRAMSim3](simulator/DRAMsim3/LICENSE) license notices. Included third-party headers retain their accompanying notices.
