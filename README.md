@@ -32,7 +32,7 @@ The helper samples `/proc/<pid>/pagemap` before attaching, at intervals during c
 
 ### Example BFS trace
 
-The included [BFS trace](examples/bfs-g29.trace.xz) contains 20,000 instructions from one thread of the [GAP Benchmark Suite](https://github.com/sbeamer/gapbs) running `./bfs -g 29`. See [Run the simulator](#run-the-simulator) for a command using this trace.
+The included [BFS traces](examples/bfs-g29/) contain 200,000 instructions across eight threads of the [GAP Benchmark Suite](https://github.com/sbeamer/gapbs) running `OMP_NUM_THREADS=8 ./bfs -g 29`. The [six-core run example](#run-the-simulator) uses threads 0 through 5.
 
 ## Build the simulator
 
@@ -67,10 +67,10 @@ The vcpkg triplet directory must contain `include/` and `lib/`. The build prints
 | `switch-cache-off`, `switch-cache-on` | 4, 8, 16, 32, 64 | Switch Cache scaling with the cache disabled or enabled |
 | `host-orchestration-baseline`, `cms-pifo` | 16 | Host orchestration with CMS+PIFO disabled or enabled |
 
-For example, build the four-core switch-cache baseline with this command.
+Build the six-core directory baseline to run the bundled BFS example.
 
 ```bash
-python3 build.py --mode switch-cache-off --cores 4 \
+python3 build.py --mode baseline-instruction-warmup --cores 6 \
   --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
 ```
 
@@ -98,15 +98,17 @@ The scalability analysis uses aggregate IPC at instruction checkpoints selected 
 
 ## Run the simulator
 
-Set `CHAMPSIM` to the executable path printed by the build. Supply one `.trace.xz` file per simulated core, in core order. For a quick check of a four-core build, use the [included BFS trace](#example-bfs-trace) on all four cores.
+Set `CHAMPSIM` to the executable path printed by the six-core build. Supply one `.trace.xz` file per simulated core, in core order.
 
 ```bash
 CHAMPSIM=/path/to/build-output/bin/champsim
-TRACE="$PWD/examples/bfs-g29.trace.xz"
-"$CHAMPSIM" "$TRACE" "$TRACE" "$TRACE" "$TRACE" -w 0 -i 50000
+TRACE_DIR="$PWD/examples/bfs-g29"
+"$CHAMPSIM" "$TRACE_DIR/bfs_thread_0.trace.xz" "$TRACE_DIR/bfs_thread_1.trace.xz" \
+  "$TRACE_DIR/bfs_thread_2.trace.xz" "$TRACE_DIR/bfs_thread_3.trace.xz" \
+  "$TRACE_DIR/bfs_thread_4.trace.xz" "$TRACE_DIR/bfs_thread_5.trace.xz" -w 0 -i 50000
 ```
 
-The smoke test uses a 50,000-instruction limit and prints region-of-interest statistics. The 20,000-instruction BFS example cycles during this test. In instruction mode, `Reached end of trace` marks a trace restart. To avoid repeating a trace, capture more instructions than the combined warmup and simulation limits.
+The smoke test uses a 50,000-instruction limit and prints region-of-interest statistics. The bundled files have different lengths, so ChampSim may restart a trace during the test. In instruction mode, `Reached end of trace` marks a restart. To avoid repeating a trace, capture more instructions than the combined warmup and simulation limits.
 
 ## Licenses
 
