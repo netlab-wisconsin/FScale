@@ -19,10 +19,12 @@ Start the application and pass its PID to the capture helper. If the application
 ./my_application &
 APP_PID=$!
 
-python3 tracing/capture.py "$APP_PID" my-app.trace.xz --instructions 2000000000
+python3 tracing/capture.py "$APP_PID" my-app --instructions 2000000000
 ```
 
-Pin records thread 0 by default. Use `--thread` for another Pin thread ID, `--skip` to skip instructions on that thread after attaching, and `--snapshot-interval` to change the default one-second sampling interval. For long captures, `--timeout` sets the wait time in seconds. The tracer stops recording at the instruction limit, and Pin stays loaded until the application exits. Run a new application instance to capture again. For hosts that restrict attaching, see the [Intel Pin user guide](https://software.intel.com/sites/landingpage/pintool/docs/98869/Pin/doc/html/index.html#RESTRICTIONS).
+Pin attaches once and writes a separate trace for each thread that contributes instructions, such as `my-app_thread_0.trace.xz` and `my-app_thread_1.trace.xz`. Configure the number of threads when starting your application. For OpenMP applications, `OMP_NUM_THREADS=8` requests eight threads. As in the original experiment tracer, the instruction limit and `--skip` apply to the total across recorded threads.
+
+Use `--thread` to capture a single Pin thread ID and supply the full output filename, for example `my-app.trace.xz --thread 0`. Use `--snapshot-interval` to change the default one-second sampling interval and `--timeout` to extend the wait for Pin. Pin stays loaded until the application exits. Run a new application instance to capture again. For hosts that restrict attaching, see the [Intel Pin user guide](https://software.intel.com/sites/landingpage/pintool/docs/98869/Pin/doc/html/index.html#RESTRICTIONS).
 
 ### Virtual-to-physical address mapping
 
@@ -30,7 +32,7 @@ The helper samples `/proc/<pid>/pagemap` before attaching, at intervals during c
 
 ### Example BFS trace
 
-The included [BFS trace](examples/bfs-g29.trace.xz) contains 20,000 instructions captured shortly after starting the [GAP Benchmark Suite](https://github.com/sbeamer/gapbs) with `OMP_NUM_THREADS=1 ./bfs -g 29`. See [Run the simulator](#run-the-simulator) for a command using this trace.
+The included [BFS trace](examples/bfs-g29.trace.xz) contains 20,000 instructions from one thread of the [GAP Benchmark Suite](https://github.com/sbeamer/gapbs) running `./bfs -g 29`. See [Run the simulator](#run-the-simulator) for a command using this trace.
 
 ## Build the simulator
 
