@@ -85,11 +85,11 @@ python3 build.py --profile directory-scaling --mode FScale_with_EB_RED_SC --core
   --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
 ```
 
-Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state.
+Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state. This example uses a 200-million-instruction limit.
 
 ```bash
 "$CHAMPSIM" "$TRACE_DIR/core-0.trace.xz" "$TRACE_DIR/core-1.trace.xz" \
-  "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 10000
+  "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 200000000
 ```
 
 The scalability analysis uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
@@ -101,10 +101,10 @@ Set `CHAMPSIM` to the executable path printed by the build. Supply one `.trace.x
 ```bash
 CHAMPSIM=/path/to/build-output/bin/champsim
 TRACE="$PWD/examples/bfs-g29.trace.xz"
-"$CHAMPSIM" "$TRACE" "$TRACE" "$TRACE" "$TRACE" -w 0 -i 10000
+"$CHAMPSIM" "$TRACE" "$TRACE" "$TRACE" "$TRACE" -w 0 -i 50000
 ```
 
-The command uses a 10,000-instruction simulation limit and prints the region-of-interest statistics. To run your own workloads, replace the four trace arguments with the files assigned to the corresponding cores.
+The smoke test uses a 50,000-instruction limit and prints region-of-interest statistics. The 20,000-instruction BFS example cycles during this test. In instruction mode, `Reached end of trace` marks a trace restart. For a longer run, pass your own traces and use `-i 200000000`. To avoid repeating a trace, capture more instructions than the combined warmup and simulation limits.
 
 ## Licenses
 
