@@ -54,16 +54,16 @@ export VCPKG_TRIPLET_DIR="$PWD/simulator/vcpkg_installed/x64-linux"
 
 The vcpkg triplet directory must contain `include/` and `lib/`. The build prints the path to its ChampSim executable. Use `--compiler` to select a GCC executable or `--jobs` to change the build parallelism. The switch-cache scaling configurations use static linking.
 
-| Build mode | Simulated cores |
-| --- | --- |
-| `directory-baseline-98` | 6 |
-| `directory-baseline` | 6 |
-| `eviction-buffer` | 6 |
-| `directory-redirection` | 6 |
-| `eviction-redirection` | 6 |
-| `eviction-redirection-switch-cache` | 6 |
-| `switch-cache-off`, `switch-cache-on` | 4, 8, 16, 32, 64 |
-| `host-orchestration-baseline`, `cms-pifo` | 16 |
+| Build mode | Default simulated cores | Features |
+| --- | --- | --- |
+| `baseline-occupancy-warmup` | 6 | Directory baseline with occupancy-based warmup |
+| `baseline-instruction-warmup` | 6 | Directory baseline with instruction-count warmup |
+| `FScale_with_EB` | 6 | Eviction Buffer |
+| `FScale_with_RED` | 6 | Directory Redirection |
+| `FScale_with_EB_RED` | 6 | Eviction Buffer and Directory Redirection |
+| `FScale_with_EB_RED_SC` | 6 | Eviction Buffer, Directory Redirection, and Switch Cache |
+| `switch-cache-off`, `switch-cache-on` | 4, 8, 16, 32, 64 | Switch Cache scaling with the cache disabled or enabled |
+| `host-orchestration-baseline`, `cms-pifo` | 16 | Host orchestration with CMS+PIFO disabled or enabled |
 
 For example, build the four-core switch-cache baseline with this command.
 
@@ -73,6 +73,26 @@ python3 build.py --mode switch-cache-off --cores 4 \
 ```
 
 Each build directory under `build/` contains the simulator binary, effective JSON configuration, and compiler command log. Use `--build-root` to change the output directory.
+
+### Directory scaling (Figure 19)
+
+Use the `directory-scaling` profile for the experiments that start with a logically full directory. Each directory accounts for virtual entries until requests replace them or the selected mechanism evicts them. This profile supports 4, 8, 16, 32, and 64 simulated cores, corresponding to 2, 4, 8, 16, and 32 hosts.
+
+Select `baseline-full-directory`, `FScale_with_EB`, `FScale_with_RED`, `FScale_with_EB_RED`, or `FScale_with_EB_RED_SC`. For example, build the two-host configuration with Eviction Buffer, Directory Redirection, and Switch Cache enabled.
+
+```bash
+python3 build.py --profile directory-scaling --mode FScale_with_EB_RED_SC --cores 4 \
+  --vcpkg-triplet-dir "$VCPKG_TRIPLET_DIR"
+```
+
+Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR` to your traces. Run with `-w 0` to start measuring immediately from the logically full directory state. The original experiment assigned six workload threads in order and repeated that order for configurations with more than six cores.
+
+```bash
+"$CHAMPSIM" "$TRACE_DIR/core-0.trace.xz" "$TRACE_DIR/core-1.trace.xz" \
+  "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 10000
+```
+
+Figure 19 uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
 
 ## Run the simulator
 

@@ -41,7 +41,48 @@
 
 // ========== [GLOBAL DIRECTORY] Definition ==========
 std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
-// ===================================================
+#ifdef FSCALE_DIRECTORY_SCALING
+std::array<uint64_t, DRAM_CHANNELS> global_directory_dummy_entries{};
+uint64_t global_dummy_buffer_evictions = 0;
+static uint64_t global_dummy_local_replacements = 0;
+static uint64_t global_dummy_periodic_evictions = 0;
+
+bool directory_consume_dummy(uint32_t channel_id)
+{
+  if (global_directory_dummy_entries[channel_id] == 0)
+    return false;
+  --global_directory_dummy_entries[channel_id];
+  return true;
+}
+#endif
+
+static std::size_t directory_logical_size(uint32_t channel_id)
+{
+  const auto real_entries = global_directory_table[channel_id].size();
+#ifdef FSCALE_DIRECTORY_SCALING
+  return real_entries + global_directory_dummy_entries[channel_id];
+#else
+  return real_entries;
+#endif
+}
+
+static bool directory_logically_full(uint32_t channel_id)
+{
+  return directory_logical_size(channel_id) >= static_cast<std::size_t>(TABLE_ENTRY_COUNT);
+}
+
+static bool directory_replace_dummy(uint32_t channel_id)
+{
+#ifdef FSCALE_DIRECTORY_SCALING
+  if (directory_consume_dummy(channel_id)) {
+    ++global_dummy_local_replacements;
+    return true;
+  }
+#else
+  (void)channel_id;
+#endif
+  return false;
+}
 
 // 벤치마크 이름 추출 함수
 std::string extract_benchmark_name()
@@ -254,6 +295,13 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(double freq_scale, int io_freq, double t_rp
 {
   // fmt::print("[MEMORY_CONTROLLER] freq_scale: {}\n", freq_scale);
   // channel_tables is now a reference to global_directory_table, no initialization needed
+
+#ifdef FSCALE_DIRECTORY_SCALING
+  global_directory_dummy_entries.fill(static_cast<uint64_t>(TABLE_ENTRY_COUNT));
+  fmt::print("[VIRTUAL_FULL_DIRECTORY_CONFIG] channels={} entries_per_gfd={} total_dummy_entries={} table_multiplier={} cores={}\n",
+             DRAM_CHANNELS, static_cast<uint64_t>(TABLE_ENTRY_COUNT),
+             static_cast<uint64_t>(TABLE_ENTRY_COUNT) * static_cast<uint64_t>(DRAM_CHANNELS), TABLE_ENTRY_COUNT_MULTIPLIER, NUM_CPUS);
+#endif
 
 #ifdef SWITCH_CACHE_CONFIG
 #if defined(FSCALE_DIRECTORY_EVALUATION)
@@ -1943,7 +1991,7 @@ long MEMORY_CONTROLLER::operate()
         const bool skip_dir_insert_non_coherent_addr = false;
 #endif
 
-        if (!skip_dir_insert_non_coherent_addr && table.size() >= TABLE_ENTRY_COUNT) {
+        if (!skip_dir_insert_non_coherent_addr && directory_logically_full(channel_id)) {
 
                 bool redirection_handled = false;
 
@@ -1980,7 +2028,7 @@ long MEMORY_CONTROLLER::operate()
                     redir_base_stats.redirect_hits++;
                   } else {
                     bool target_available = record_it->second.target_gfd_valid && tracking_table[redirected_gfd].target_gfd_valid
-                                            && redirected_table.size() < TABLE_ENTRY_COUNT;
+                                            && directory_logical_size(redirected_gfd) < TABLE_ENTRY_COUNT;
 
                     if (target_available) {
                       redirected_table.push_back(make_redirected_entry());
@@ -1989,7 +2037,7 @@ long MEMORY_CONTROLLER::operate()
                       redirection_handled = true;
                       redir_base_stats.redirect_inserts++;
                     } else {
-                      if (redirected_table.size() >= TABLE_ENTRY_COUNT) {
+                      if (directory_logically_full(redirected_gfd)) {
                         tracking_table[redirected_gfd].target_gfd_valid = false;
                         record_it->second.target_gfd_valid = false;
                         redir_base_stats.target_full_events++;
@@ -2053,14 +2101,16 @@ long MEMORY_CONTROLLER::operate()
                       record_it->second.target_gfd_valid = false;
 #endif
 
-                      if (redirected_table.size() >= TABLE_ENTRY_COUNT) {
-                        auto victim_it = std::find_if(redirected_table.begin(), redirected_table.end(), [](const DirectoryEntry& e) { return e.valid(); });
-                        if (victim_it != redirected_table.end()) {
-                          redirected_table.erase(victim_it);
+                      if (directory_logically_full(redirected_gfd)) {
+                        if (!directory_replace_dummy(redirected_gfd)) {
+                          auto victim_it = std::find_if(redirected_table.begin(), redirected_table.end(), [](const DirectoryEntry& e) { return e.valid(); });
+                          if (victim_it != redirected_table.end()) {
+                            redirected_table.erase(victim_it);
+                          }
                         }
                       }
 
-                      if (redirected_table.size() < TABLE_ENTRY_COUNT) {
+                      if (directory_logical_size(redirected_gfd) < TABLE_ENTRY_COUNT) {
                         redirected_table.push_back(make_redirected_entry());
                         tracking_table[redirected_gfd].access_count++;
                         redirection_handled = true;
@@ -2076,7 +2126,7 @@ long MEMORY_CONTROLLER::operate()
 
                     for (int i = 0; i < DRAM_CHANNELS; ++i) {
                       if (tracking_table[i].target_gfd_valid) {
-                        double occupancy_rate = 100.0 * channel_tables[i].size() / static_cast<double>(TABLE_ENTRY_COUNT);
+                        double occupancy_rate = 100.0 * directory_logical_size(i) / static_cast<double>(TABLE_ENTRY_COUNT);
                         if (occupancy_rate < min_occupancy_rate) {
                           min_occupancy_rate = occupancy_rate;
                           min_access_gfd = i;
@@ -2090,7 +2140,7 @@ long MEMORY_CONTROLLER::operate()
                       redir_base_stats.global_invalid_skips++;
                     } else {
                       auto& redirected_table = channel_tables[min_access_gfd];
-                      if (redirected_table.size() >= TABLE_ENTRY_COUNT) {
+                      if (directory_logically_full(static_cast<uint32_t>(min_access_gfd))) {
                         tracking_table[min_access_gfd].target_gfd_valid = false;
                         redir_base_stats.target_full_events++;
                       } else {
@@ -2140,13 +2190,15 @@ long MEMORY_CONTROLLER::operate()
                 //   return ((e >> 8) & 0x1); // valid_bit == 1
                 // });
 
-                // [새로운 방식] DirectoryEntry의 valid() 메서드 사용
-                auto victim_it = std::find_if(table.begin(), table.end(), [](const DirectoryEntry& e) {
-                  return e.valid(); // valid == true
-                });
-                // ===================================================
-
-                if (victim_it != table.end()) {
+                // Virtual dummies model a pre-filled directory without storing or
+                // linearly scanning placeholder DirectoryEntry objects. Replacing
+                // one has the same full-miss latency but no real coherence victim.
+                if (directory_replace_dummy(channel_id)) {
+                  class_entry.set_access_bits(1);
+                  table.push_back(class_entry);
+                } else if (const auto victim_it = std::find_if(table.begin(), table.end(),
+                                                               [](const DirectoryEntry& e) { return e.valid(); });
+                           victim_it != table.end()) {
                   uint64_t victim_sharer_count = static_cast<uint64_t>(__builtin_popcountll(victim_it->cpu_mask()));
 
                   // ccmsg proxy sum:
@@ -2897,6 +2949,16 @@ long MEMORY_CONTROLLER::operate()
                        redir_base_stats.global_invalid_skips);
 #endif
 
+#ifdef FSCALE_DIRECTORY_SCALING
+            {
+              uint64_t dummy_remaining = 0;
+              for (auto count : global_directory_dummy_entries)
+                dummy_remaining += count;
+              fmt::print("[VIRTUAL_FULL_DIRECTORY] remaining={} local_replaced={} buffer_evicted={} periodic_evicted={}\n", dummy_remaining,
+                         global_dummy_local_replacements, global_dummy_buffer_evictions, global_dummy_periodic_evictions);
+            }
+#endif
+
 #ifdef SWITCH_CACHE_CONFIG
             {
               const uint64_t switch_cache_lookup_total = switch_dir_cache_hit + switch_dir_cache_miss;
@@ -2944,7 +3006,7 @@ long MEMORY_CONTROLLER::operate()
 #endif
 
               double miss_rate = (access_count[i] > 0) ? (100.0 * miss_count[i] / access_count[i]) : 0.0;
-              double occupancy_rate = (100.0 * channel_tables[i].size() / TABLE_ENTRY_COUNT);
+              double occupancy_rate = (100.0 * directory_logical_size(i) / TABLE_ENTRY_COUNT);
               occupancy_vec[i] = occupancy_rate;
 
               if (occupancy_rate < 100.0)
@@ -3198,7 +3260,7 @@ long MEMORY_CONTROLLER::operate()
             std::vector<std::pair<double, int>> occ;
             occ.reserve(DRAM_CHANNELS);
             for (int i = 0; i < DRAM_CHANNELS; ++i) {
-              double occupancy_rate = 100.0 * channel_tables[i].size() / TABLE_ENTRY_COUNT;
+              double occupancy_rate = 100.0 * directory_logical_size(i) / TABLE_ENTRY_COUNT;
               occ.emplace_back(occupancy_rate, i);
             }
 
@@ -3217,10 +3279,18 @@ long MEMORY_CONTROLLER::operate()
 
               bool did_eviction = false;
 
+#ifdef FSCALE_DIRECTORY_SCALING
+              while (global_directory_dummy_entries[gfd] > 0 && directory_logical_size(gfd) > target_size) {
+                --global_directory_dummy_entries[gfd];
+                ++global_dummy_periodic_evictions;
+                did_eviction = true;
+              }
+#endif
+
               // [NEW] Try eviction in increasing order of access_bits
-              for (int access_threshold = 0; access_threshold <= 7 && table.size() > target_size; ++access_threshold) {
+              for (int access_threshold = 0; access_threshold <= 7 && directory_logical_size(gfd) > target_size; ++access_threshold) {
                 auto it = table.begin();
-                while (it != table.end() && table.size() > target_size) {
+                while (it != table.end() && directory_logical_size(gfd) > target_size) {
                   // ========== [REFACTORING] Eviction loop - DirectoryEntry ==========
                   // [기존 방식 - 주석처리] Bit manipulation
                   // uint64_t entry = *it;

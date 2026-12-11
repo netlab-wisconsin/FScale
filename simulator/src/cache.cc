@@ -364,7 +364,12 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
         auto& dir_table = global_directory_table[channel_id];
         auto it = std::find_if(dir_table.begin(), dir_table.end(), [tag](const DirectoryEntry& e) { return e.tag() == tag && e.valid(); });
 
-        if (it != dir_table.end()) {
+#ifdef FSCALE_DIRECTORY_SCALING
+        const bool has_directory_entry = it != dir_table.end() || global_directory_dummy_entries[channel_id] > 0;
+#else
+        const bool has_directory_entry = it != dir_table.end();
+#endif
+        if (has_directory_entry) {
           // Clear CPU bit first
           // it->clear_cpu_bit(cpu_mask);
 
@@ -1262,6 +1267,12 @@ long CACHE::operate()
               // fmt::print("[DIR_SKIP] LLC_{} Tag:{:#x} Ch:{} Cycle:{} Elapsed:{} Remaining:{:08b} - Skipped\n",
               //            llc_index, entry.tag, entry.channel_id, global_sim_cycle, elapsed, dir_it->cpu_mask());
             }
+#ifdef FSCALE_DIRECTORY_SCALING
+          } else if (directory_consume_dummy(entry.channel_id)) {
+            entry.dir_erased = true;
+            global_noisy_dir_erase++;
+            global_dummy_buffer_evictions++;
+#endif
           } else {
             // Directory entry not found (already deleted or never existed)
             entry.dir_erased = true;
@@ -1325,6 +1336,12 @@ long CACHE::operate()
               // fmt::print("[BORROWED_CLEAN_SKIP] LLC_{} Tag:{:#x} Ch:{} Remaining:{:08b}\n",
               //            llc_index, entry.cacheline/64, entry.channel_id, dir_it->cpu_mask());
             }
+#ifdef FSCALE_DIRECTORY_SCALING
+          } else if (directory_consume_dummy(entry.channel_id)) {
+            entry.dir_erased = true;
+            global_noisy_dir_erase++;
+            global_dummy_buffer_evictions++;
+#endif
           } else {
             // Directory entry not found
             entry.dir_erased = true;

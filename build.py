@@ -18,12 +18,12 @@ HOST_ORCHESTRATION_FLAGS = (
     "-DSINGLE_TARGET_CPU=15",
 )
 DIRECTORY_MODES = {
-    "directory-baseline-98": ("directory-baseline-98-6.json", "FSCALE_MODE_BASELINE_98"),
-    "directory-baseline": ("directory-6.json", "FSCALE_MODE_DIRECTORY_BASELINE"),
-    "eviction-buffer": ("directory-6.json", "FSCALE_MODE_EVICTION_BUFFER"),
-    "directory-redirection": ("directory-6.json", "FSCALE_MODE_DIRECTORY_REDIRECTION"),
-    "eviction-redirection": ("directory-6.json", "FSCALE_MODE_EVICTION_REDIRECTION"),
-    "eviction-redirection-switch-cache": ("directory-6.json", "FSCALE_MODE_EVICTION_REDIRECTION_SWITCH_CACHE"),
+    "baseline-occupancy-warmup": ("directory-baseline-98-6.json", "FSCALE_MODE_BASELINE_98"),
+    "baseline-instruction-warmup": ("directory-6.json", "FSCALE_MODE_DIRECTORY_BASELINE"),
+    "FScale_with_EB": ("directory-6.json", "FSCALE_MODE_EVICTION_BUFFER"),
+    "FScale_with_RED": ("directory-6.json", "FSCALE_MODE_DIRECTORY_REDIRECTION"),
+    "FScale_with_EB_RED": ("directory-6.json", "FSCALE_MODE_EVICTION_REDIRECTION"),
+    "FScale_with_EB_RED_SC": ("directory-6.json", "FSCALE_MODE_EVICTION_REDIRECTION_SWITCH_CACHE"),
 }
 BUILDS = {
     (mode, 6): (config, ("-DFSCALE_DIRECTORY_EVALUATION", f"-D{macro}"), False)
@@ -58,6 +58,26 @@ BUILDS.update({
     ),
 })
 
+DIRECTORY_SCALING_BUILDS = {
+    ("baseline-full-directory" if mode == "baseline-occupancy-warmup" else mode, cores): (
+        f"switch-cache-{cores}.json",
+        ("-DFSCALE_DIRECTORY_EVALUATION", "-DFSCALE_DIRECTORY_SCALING", f"-D{macro}"),
+        True,
+    )
+    for mode, (_, macro) in DIRECTORY_MODES.items()
+    if mode != "baseline-instruction-warmup"
+    for cores in (4, 8, 16, 32, 64)
+}
+
+MODE_ALIASES = {
+    "directory-baseline-98": "baseline-occupancy-warmup",
+    "directory-baseline": "baseline-instruction-warmup",
+    "eviction-buffer": "FScale_with_EB",
+    "directory-redirection": "FScale_with_RED",
+    "eviction-redirection": "FScale_with_EB_RED",
+    "eviction-redirection-switch-cache": "FScale_with_EB_RED_SC",
+}
+
 
 def sha256(path):
     digest = hashlib.sha256()
@@ -69,8 +89,12 @@ def sha256(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", required=True, choices=sorted({mode for mode, _ in BUILDS}))
+    modes = sorted({mode for mode, _ in (*BUILDS, *DIRECTORY_SCALING_BUILDS)})
+    parser.add_argument("--mode", required=True, choices=[*modes, *MODE_ALIASES],
+                        metavar="MODE", help="Build mode: " + ", ".join(modes))
     parser.add_argument("--cores", required=True, type=int)
+    parser.add_argument("--profile", choices=("default", "directory-scaling"), default="default",
+                        help="Use directory-scaling for the logically full directory setup in Figure 19")
     parser.add_argument("--vcpkg-triplet-dir", required=True, type=Path)
     parser.add_argument("--dramsim3-library", type=Path, help="Use an existing DRAMSim3 static archive")
     parser.add_argument("--build-root", default=Path("build"), type=Path)
@@ -78,9 +102,11 @@ def main():
     parser.add_argument("--jobs", default=4, type=int)
     args = parser.parse_args()
 
-    config = BUILDS.get((args.mode, args.cores))
+    mode = MODE_ALIASES.get(args.mode, args.mode)
+    builds = DIRECTORY_SCALING_BUILDS if args.profile == "directory-scaling" else BUILDS
+    config = builds.get((mode, args.cores))
     if config is None:
-        parser.error(f"{args.mode} does not have a {args.cores}-core configuration")
+        parser.error(f"{args.mode} does not have a {args.cores}-core configuration in the {args.profile} profile")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
 
@@ -93,9 +119,10 @@ def main():
     config_name, flags, full_static = config
     config_path = SIMULATOR / "configs" / config_name
     args.build_root.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(
-        prefix=f"{args.mode}-{args.cores}-", dir=args.build_root.resolve()
-    ))
+    prefix = f"{args.mode}-{args.cores}-"
+    if args.profile != "default":
+        prefix = f"{args.profile}-{prefix}"
+    output = Path(tempfile.mkdtemp(prefix=prefix, dir=args.build_root.resolve()))
     print(output, flush=True)
     shutil.copyfile(config_path, output / "config.json")
 
@@ -112,6 +139,7 @@ def main():
     manifest = {
         "mode": args.mode,
         "cores": args.cores,
+        "profile": args.profile,
         "config": config_name,
         "config_sha256": sha256(config_path),
         "mode_flags": flags,

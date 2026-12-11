@@ -77,6 +77,19 @@ phase_stats do_phase(phase_info phase, environment& env, std::vector<tracereader
   // Perform phase
   int stalled_cycle{0};
   std::vector<bool> phase_complete(std::size(env.cpu_view()), false);
+
+#ifdef FSCALE_DIRECTORY_SCALING
+  // Preserve the pre-filled directory through an explicitly skipped warmup.
+  if (is_warmup && length == 0) {
+    for (O3_CPU& cpu : env.cpu_view()) {
+      warmup_instr_count[cpu.cpu] = cpu.sim_instr();
+      for (champsim::operable& op : operables)
+        op.end_phase(cpu.cpu);
+    }
+    std::fill(phase_complete.begin(), phase_complete.end(), true);
+    fmt::print("[ZERO_WARMUP_BYPASS] -w 0 requested; entering the measured phase immediately.\n");
+  }
+#endif
   // logical_and -> logical_or 하나라도 끝나면 다 끝나게끔, 근데 or은 뭔가 에러가 있는지 아예 실험이 안 돌아감
   // while (!std::accumulate(std::begin(phase_complete), std::end(phase_complete), true, std::logical_and{})) {
   // 하나라도 treu면 simulation 종료

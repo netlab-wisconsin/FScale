@@ -123,6 +123,13 @@ inline const char* mesi_state_to_string(uint8_t state) {
 // Global directory table accessible from cache.cc
 extern std::array<std::vector<DirectoryEntry>, DRAM_CHANNELS> global_directory_table;
 
+#ifdef FSCALE_DIRECTORY_SCALING
+// A channel's logical occupancy is its real entries plus its virtual entries.
+extern std::array<uint64_t, DRAM_CHANNELS> global_directory_dummy_entries;
+extern uint64_t global_dummy_buffer_evictions;
+bool directory_consume_dummy(uint32_t channel_id);
+#endif
+
 // ========== [CHANNEL MAPPING] ==========
 // Global function for consistent channel mapping between cache.cc and dram_controller.cc
 inline uint32_t get_dram_channel_id(uint64_t address) {
