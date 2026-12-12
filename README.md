@@ -110,10 +110,6 @@ TRACE_DIR="$PWD/examples/bfs-g29"
 
 The smoke test uses a 50,000-instruction limit and prints region-of-interest statistics. The bundled files have different lengths, so ChampSim may restart a trace during the test. In instruction mode, `Reached end of trace` marks a restart. To avoid repeating a trace, capture more instructions than the combined warmup and simulation limits.
 
-## Licenses
-
-ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/LICENSE). Included third-party headers retain their accompanying notices.
-
 ## 5. Reproduce
 
 ### Prerequisites
@@ -148,3 +144,7 @@ mkdir -p fscale-output && sudo docker run -d --name fscale-eval --network none -
 ```
 
 To check progress, enter the new `fscale-output/run-*/` directory and run `cat launch.log`. The log reports job completion in 5% increments.
+
+## Licenses
+
+ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/LICENSE). Included third-party headers retain their accompanying notices.
