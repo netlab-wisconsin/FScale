@@ -117,5 +117,5 @@ ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/L
 ## 5. Reproduce
 
 ```bash
-mkdir -p fscale-output && docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact:reproduce
+mkdir -p fscale-output && docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce
 ```
