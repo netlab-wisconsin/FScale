@@ -113,3 +113,9 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 ## Licenses
 
 ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/LICENSE). Included third-party headers retain their accompanying notices.
+
+## 4. Reproduce
+
+```bash
+mkdir -p fscale-output && docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact:reproduce
+```
