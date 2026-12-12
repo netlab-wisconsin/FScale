@@ -116,6 +116,16 @@ ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/L
 
 ## 5. Reproduce
 
+On Ubuntu, install and start Docker if it is missing.
+
 ```bash
-mkdir -p fscale-output && docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce
+sudo apt-get update && sudo apt-get install -y docker.io && sudo systemctl start docker
 ```
+
+Start the full evaluation. Omit `sudo` if your account already has direct access to Docker.
+
+```bash
+mkdir -p fscale-output && sudo docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce
+```
+
+To check progress, enter the new `fscale-output/run-*/` directory and run `cat launch.log`. The log reports job completion in 5% increments.
