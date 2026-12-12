@@ -116,6 +116,13 @@ ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/L
 
 ## 5. Reproduce
 
+### Prerequisites
+
+- A Linux x86-64 machine with Docker.
+- At least 100 GB of free disk space for the Docker image, plus additional space for unpacking and simulation outputs.
+
+Allow roughly 10 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
+
 On Ubuntu, install and start Docker if it is missing.
 
 ```bash
