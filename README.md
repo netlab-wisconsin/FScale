@@ -129,7 +129,21 @@ On Ubuntu, install and start Docker if it is missing.
 sudo apt-get update && sudo apt-get install -y docker.io && sudo systemctl start docker
 ```
 
-Start the full evaluation. Omit `sudo` if your account already has direct access to Docker.
+Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
+
+### Smoke test
+
+Run a short simulation and check that the plotting tools work.
+
+```bash
+mkdir -p fscale-smoke && sudo docker run --rm --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-smoke,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce --smoke
+```
+
+The test saves a preview from archived plot data at `fscale-smoke/run-*/comparison_preview.png`. The full evaluation reuses the downloaded image on the same Docker engine.
+
+### Full evaluation
+
+Start the full evaluation.
 
 ```bash
 mkdir -p fscale-output && sudo docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce
