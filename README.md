@@ -116,16 +116,15 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
 - A Linux x86-64 machine with Docker.
 - At least 100 GB of free disk space for the Docker image, plus additional space for unpacking and simulation outputs.
+- On Ubuntu, install and start Docker if it is missing.
+
+  ```bash
+  sudo apt-get update && sudo apt-get install -y docker.io && sudo systemctl start docker
+  ```
+
+  Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
 
 Allow roughly 10 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
-
-On Ubuntu, install and start Docker if it is missing.
-
-```bash
-sudo apt-get update && sudo apt-get install -y docker.io && sudo systemctl start docker
-```
-
-Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
 
 ### 5-1 Smoke test
 
