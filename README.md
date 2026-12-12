@@ -131,7 +131,7 @@ sudo apt-get update && sudo apt-get install -y docker.io && sudo systemctl start
 
 Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
 
-### Smoke test
+### 5-1 Smoke test
 
 ```bash
 mkdir -p fscale-smoke && sudo docker run --rm --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-smoke,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce --smoke
@@ -139,7 +139,7 @@ mkdir -p fscale-smoke && sudo docker run --rm --network none --user "$(id -u):$(
 
 The smoke test saves PNGs rendered from archived data under `fscale-smoke/run-*/figures/` and a side-by-side comparison with the paper figures as `comparison_preview.png` in the run directory.
 
-### Full evaluation
+### 5-2 Full evaluation
 
 Start the full evaluation.
 
