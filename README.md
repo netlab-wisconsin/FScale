@@ -2,7 +2,7 @@
 
 ChampSim artifact for *Understanding and Optimizing Scalability of Coherent CXL Memory Fabric*, NSDI 2027. This repository contains the FScale simulator, build configurations, and a tool for capturing application traces with virtual-to-physical address mappings.
 
-## Traces
+## 1. Trace
 
 ### Capture an application trace with Intel Pin
 
@@ -34,7 +34,7 @@ The helper samples `/proc/<pid>/pagemap` before attaching, at intervals during c
 
 The included [BFS traces](examples/bfs-g29/) contain 200,000 instructions across eight threads of the [GAP Benchmark Suite](https://github.com/sbeamer/gapbs) running `OMP_NUM_THREADS=8 ./bfs -g 29`. The [six-core run example](#run-the-simulator) uses threads 0 through 5.
 
-## Build the simulator
+## 2. Build the simulator
 
 Use x86-64 Linux, Python 3.8 or newer, and a C++17 GCC toolchain. The build also uses GNU Make and binutils. On Ubuntu, install the prerequisites with these commands.
 
@@ -76,7 +76,7 @@ python3 build.py --mode baseline-instruction-warmup --cores 6 \
 
 Each build directory under `build/` contains the simulator binary, effective JSON configuration, and compiler command log. Use `--build-root` to change the output directory.
 
-### FScale Scalability
+## 3. Fscale Scalability
 
 Use the `directory-scaling` profile for the experiments that start with a logically full directory. Each directory accounts for virtual entries until requests replace them or the selected mechanism evicts them. This profile supports 4, 8, 16, 32, and 64 simulated cores, corresponding to 2, 4, 8, 16, and 32 hosts.
 
@@ -96,7 +96,7 @@ Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR
 
 The scalability analysis uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
 
-## Run the simulator
+## 4. Run the simulator
 
 Set `CHAMPSIM` to the executable path printed by the six-core build. Supply one `.trace.xz` file per simulated core, in core order.
 
@@ -114,7 +114,7 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
 ChampSim and the FScale tracing sources use the [Apache License 2.0](simulator/LICENSE). Included third-party headers retain their accompanying notices.
 
-## 4. Reproduce
+## 5. Reproduce
 
 ```bash
 mkdir -p fscale-output && docker run -d --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact:reproduce
