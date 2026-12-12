@@ -133,13 +133,11 @@ Omit `sudo` from the Docker commands below if your account already has direct ac
 
 ### Smoke test
 
-Run a short simulation and check that the plotting tools work.
-
 ```bash
 mkdir -p fscale-smoke && sudo docker run --rm --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-smoke,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce --smoke
 ```
 
-The test saves a preview from archived plot data at `fscale-smoke/run-*/comparison_preview.png`. The full evaluation reuses the downloaded image on the same Docker engine.
+The smoke test saves PNGs rendered from archived data under `fscale-smoke/run-*/figures/` and a side-by-side comparison with the paper figures as `comparison_preview.png` in the run directory.
 
 ### Full evaluation
 
