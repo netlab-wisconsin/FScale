@@ -124,13 +124,7 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
   Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
 
-- For a standalone replay, pass `--timeout-hours 0` to disable its per-job watchdog.
-
-  ```bash
-  python3 shared/tools/run_server_replay.py "$REPLAY_GROUP" "$REPLAY_OUTPUT" --workers "$(nproc)" --timeout-hours 0
-  ```
-
-  This flag applies to the standalone runner. Use the Docker command in 5-2 for the full evaluation.
+- If your environment sets a time limit for the evaluation, turn it off.
 
 Allow roughly 10 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
 
