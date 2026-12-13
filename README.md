@@ -124,13 +124,13 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
   Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
 
-- Disable any external watchdog that would stop this evaluation or its simulator processes. If you launch the evaluation with GNU `timeout`, use `0s` to disable that timeout.
+- For a standalone replay, pass `--timeout-hours 0` to disable its per-job watchdog.
 
   ```bash
-  mkdir -p fscale-output && timeout 0s sudo docker run --name fscale-eval --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-output,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce
+  python3 shared/tools/run_server_replay.py "$REPLAY_GROUP" "$REPLAY_OUTPUT" --workers "$(nproc)" --timeout-hours 0
   ```
 
-  If a cluster scheduler manages the evaluation, configure its wall-time limit separately.
+  This flag applies to the standalone runner. Use the Docker command in 5-2 for the full evaluation.
 
 Allow roughly 10 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
 
