@@ -124,6 +124,8 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
   Omit `sudo` from the Docker commands below if your account already has direct access to Docker.
 
+- Disable any external watchdog that would stop this evaluation or its simulator processes after a fixed time, such as 36 hours. If your scheduler requires a wall-time limit, allow enough time for the full evaluation.
+
 Allow roughly 10 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
 
 ### 5-1 Smoke test
