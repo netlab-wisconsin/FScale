@@ -94,8 +94,6 @@ Set `CHAMPSIM` to the executable path printed by that build and point `TRACE_DIR
   "$TRACE_DIR/core-2.trace.xz" "$TRACE_DIR/core-3.trace.xz" -w 0 -i 50000
 ```
 
-The scalability analysis uses aggregate IPC at instruction checkpoints selected after the runs. It normalizes each workload to its own two-host baseline and takes the arithmetic mean across 24 workloads.
-
 ## 4. Run the simulator
 
 Set `CHAMPSIM` to the executable path printed by the six-core build. Supply one `.trace.xz` file per simulated core, in core order.
