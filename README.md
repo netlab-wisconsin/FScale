@@ -114,7 +114,6 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
 ### Prerequisites
 
-- A Linux x86-64 machine with Docker.
 - At least 100 GB of free disk space for the Docker image, plus additional space for unpacking and simulation outputs.
 - On Ubuntu, install and start Docker if it is missing.
 
