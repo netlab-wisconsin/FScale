@@ -119,7 +119,7 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
   sudo apt-get update && sudo apt-get install -y docker.io && sudo systemctl start docker
   ```
 
-Allow roughly 10 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
+Allow roughly 3-7 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
 
 ### 5-1 Smoke test
 
