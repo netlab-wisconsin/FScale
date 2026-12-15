@@ -121,7 +121,7 @@ The smoke test uses a 50,000-instruction limit and prints region-of-interest sta
 
 Allow roughly 3-7 days for the full evaluation on an AMD Threadripper workstation. This is an estimate and depends on the CPU model and available cores.
 
-### 5-1 Smoke test
+### 5-1. Smoke test
 
 ```bash
 mkdir -p fscale-smoke && sudo docker run --rm --network none --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/fscale-smoke,dst=/output" ghcr.io/hi-minjae/fscale-artifact-public:reproduce --smoke
@@ -129,7 +129,7 @@ mkdir -p fscale-smoke && sudo docker run --rm --network none --user "$(id -u):$(
 
 The smoke test saves PNGs rendered from archived data under `fscale-smoke/run-*/figures/` and a side-by-side comparison with the paper figures as `comparison_preview.png` in the run directory.
 
-### 5-2 Full evaluation
+### 5-2. Full evaluation
 
 Start the full evaluation.
 
